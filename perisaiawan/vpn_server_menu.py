@@ -270,12 +270,12 @@ def show_vpn_server_menu():
         return
 
     menu = {
-        "1": "Deploy VPN Server (Pending Integration)",
+        "1": "Deploy VPN Server",
         "2": "View VPN Server Status",
         "3": "Start VPN Server",
         "4": "Stop VPN Server",
         "5": "Restart VPN Server",
-        "6": "Remove VPN Server (Pending Validation)",
+        "6": "Remove VPN Server",
     }
 
     while True:
@@ -323,11 +323,15 @@ def show_vpn_server_menu():
             elif choice == "5":
                 manage_service("restart")
 
-            elif choice in ("1", "6"):
-                console.print(
-                    "This workflow is under development.",
-                    style="yellow",
-                )
+            elif choice == "1":
+                from .quick_deploy import quick_deployment
+
+                quick_deployment()
+
+            elif choice == "6":
+                from .vpn_remove_apply import remove_vpn_server
+
+                remove_vpn_server()
 
             else:
                 console.print(

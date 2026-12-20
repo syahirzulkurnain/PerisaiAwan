@@ -9,3 +9,17 @@ __pycache__/
 secrets/
 backups/
 logs/
+*.crt
+*.csr
+*.p12
+*.pfx
+*.tar.gz
+*.log
+*.bak
+.ssh/
+pki/
+profiles/
+perisaiawan_lab_ed25519*
+build/
+dist/
+*.egg-info/

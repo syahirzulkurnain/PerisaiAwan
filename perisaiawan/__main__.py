@@ -8,7 +8,7 @@ from .assessment import show_assessment
 
 console = Console()
 
-VERSION = "0.1.0"
+VERSION = "0.1.0-beta"
 AUTHOR = "syahirzulkurnain"
 
 GOLD = "#FFB432"
@@ -16,25 +16,34 @@ GREY = "#777777"
 WHITE = "#F5F5F5"
 
 FONT = {
-    "P": ["#### ", "#   #", "#### ", "#    ", "#    "],
-    "E": ["#####", "#    ", "#### ", "#    ", "#####"],
-    "R": ["#### ", "#   #", "#### ", "#  # ", "#   #"],
-    "I": ["#####", "  #  ", "  #  ", "  #  ", "#####"],
-    "S": ["#####", "#    ", "#####", "    #", "#####"],
-    "A": [" ### ", "#   #", "#####", "#   #", "#   #"],
-    "W": ["#   #", "#   #", "# # #", "## ##", "#   #"],
-    "N": ["#   #", "##  #", "# # #", "#  ##", "#   #"],
+    "P": ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "],
+    "E": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"],
+    "R": ["#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"],
+    "I": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"],
+    "S": [" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "],
+    "A": [" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"],
+    "W": ["#   #", "#   #", "#   #", "# # #", "# # #", "## ##", " # # "],
+    "N": ["#   #", "##  #", "##  #", "# # #", "#  ##", "#  ##", "#   #"],
 }
 
 SHIELD = [
-    "    ###    ",
-    "  ##   ##  ",
-    " #  ###  # ",
-    " # ## ## # ",
-    " # ##### # ",
-    "  #     #  ",
-    "   #####   ",
-    "     #     ",
+    "#############",
+    "#           #",
+    "#    ###    #",
+    "#  #######  #",
+    "# ######### #",
+    "#           #",
+    " #         # ",
+    "  ###   ###  ",
+    "     ###     ",
+    "      #      ",
+]
+
+COMPACT_SHIELD = [
+    "#######",
+    "# ### #",
+    " #   # ",
+    "  ###  ",
 ]
 
 MENU = {
@@ -74,81 +83,110 @@ def supported_server():
         return False
 
 
+def wordmark_line(row):
+    line = Text()
+
+    for word, colour in (
+        ("PERISAI", GREY),
+        ("AWAN", GOLD),
+    ):
+        if len(line):
+            line.append("  ")
+
+        for index, char in enumerate(word):
+            if index:
+                line.append(" ")
+
+            line.append(
+                block_art(FONT[char][row]),
+                style=colour,
+            )
+
+    return line
+
+
 def show_banner():
     console.clear()
     console.print()
 
-    if console.width >= 80:
-        for row in range(8):
-            line = Text()
+    artwork = [
+        wordmark_line(row)
+        for row in range(7)
+    ]
 
-            line.append(
+    details = [
+        Text(
+            "VPS Security & VPN Management Toolkit",
+            style=WHITE,
+        ),
+        Text("Secure. Simple. Yours.", style=WHITE),
+    ]
+
+    author = Text(
+        f"Developed by {AUTHOR} | ",
+        style=GREY,
+    )
+
+    author.append(f"v{VERSION}", style=GOLD)
+    details.append(author)
+
+    width = max(line.cell_len for line in artwork)
+
+    if console.width >= width + 15:
+
+        for row in range(len(SHIELD)):
+            line = Text(
                 block_art(SHIELD[row]) + "  ",
                 style=GOLD,
             )
 
-            if row < 5:
-                for char in "PERISAI":
-                    line.append(
-                        block_art(FONT[char][row]) + " ",
-                        style=GREY,
-                    )
+            if row < len(artwork):
+                line.append(artwork[row])
 
-                for char in "AWAN":
-                    line.append(
-                        block_art(FONT[char][row]) + " ",
-                        style=GOLD,
-                    )
+            else:
+                line.append(details[row - len(artwork)])
 
-            elif row == 5:
-                line.append(
-                    "VPS Security & VPN Management Toolkit",
-                    style=WHITE,
-                )
+            console.print(line)
 
-            elif row == 6:
-                line.append(
-                    "Secure. Simple. Yours.",
-                    style=WHITE,
-                )
+    elif console.width >= width:
 
-            elif row == 7:
-                line.append(
-                    f"Developed by {AUTHOR} | v{VERSION}",
-                    style=GREY,
-                )
+        for line in artwork:
+            console.print(line)
+
+        console.print()
+
+        for row, shield in enumerate(COMPACT_SHIELD):
+            line = Text(
+                block_art(shield) + "  ",
+                style=GOLD,
+            )
+
+            if row < len(details):
+                line.append(details[row])
 
             console.print(line)
 
     else:
+
         console.print(
-            f"[{GREY}]PERISAI[/{GREY}]"
-            f"[bold {GOLD}]AWAN[/bold {GOLD}]"
+            f"[bold {GREY}]PERISAI[/]"
+            f"[bold {GOLD}]AWAN[/]"
         )
 
-        console.print("VPS Security & VPN Management Toolkit")
-        console.print("Secure. Simple. Yours.")
-        console.print(
-            f"Developed by {AUTHOR} | v{VERSION}",
-            style=GREY,
-        )
+        for detail in details:
+            console.print(detail)
 
     console.print(
-        "━" * min(console.width, 78),
+        "━" * min(console.width, 100),
         style=GOLD,
     )
 
-    if supported_server():
-        console.print(
-            "Development Preview | Ubuntu VPS",
-            style=GREY,
-        )
-
-    else:
-        console.print(
-            "Development Preview | Interface Only",
-            style=GREY,
-        )
+    console.print(
+        "Beta Preview | Ubuntu VPS"
+        if supported_server()
+        else "Beta Preview | Interface Only",
+        style=GREY,
+    )
 
 
 def show_menu():
@@ -180,7 +218,7 @@ def main():
                 )
                 break
 
-            if choice in ("2", "3", "4", "6", "7"):
+            if choice in ("1", "2", "3", "4", "6", "7"):
 
                 if not supported_server():
                     console.print(
@@ -196,7 +234,10 @@ def main():
                     )
 
                 else:
-                    if choice == "7":
+                    if choice == "1":
+                        from .quick_deploy import quick_deployment
+                        quick_deployment()
+                    elif choice == "7":
                         from .maintenance_menu import show_maintenance_menu
                         show_maintenance_menu()
                     elif choice == "6":

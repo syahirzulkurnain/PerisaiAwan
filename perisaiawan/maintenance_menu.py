@@ -18,6 +18,7 @@ from .vpn_revoke import (
 )
 
 from .vpn_server_menu import validate_startup
+from .crl_renew import renew_crl
 
 console = Console()
 
@@ -299,8 +300,8 @@ def show_boot_status():
     console.print(f"Boot startup: {state.upper()}")
 
     console.print(
-        "Automatic startup configuration "
-        "will be available after boot validation.",
+        "VPN startup is managed by systemd. "
+        "CRL boot guard performs startup validation.",
         style=GREY,
     )
 
@@ -323,6 +324,7 @@ def show_maintenance_menu():
             show_certificate_status,
         ),
         "6": ("View VPN Boot Startup", show_boot_status),
+        "7": ("Renew CRL", renew_crl),
     }
 
     while True:
