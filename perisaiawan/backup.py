@@ -50,6 +50,13 @@ def calculate_sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def clean_backup_label(value):
+    return "".join(
+        char for char in value.strip()
+        if char.isprintable()
+    )[:80]
+
+
 def create_backup():
     data = assess_system()
 
@@ -87,6 +94,10 @@ def create_backup():
     if approval not in ('y', 'yes'):
         console.print("Backup cancelled.")
         return None
+
+    label = clean_backup_label(
+        console.input("Backup purpose (optional): ")
+    ) or "Manual backup"
 
     try:
         ensure_private_directory(STATE_DIR)
@@ -142,6 +153,7 @@ def create_backup():
         checksum = calculate_sha256(archive)
 
         metadata = {
+            "label": label,
             "created_at": timestamp.isoformat(),
             "hostname": data["hostname"],
             "os": data["os"],

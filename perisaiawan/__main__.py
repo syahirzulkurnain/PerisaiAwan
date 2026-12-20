@@ -1,3 +1,7 @@
+import os
+import sys
+
+from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 from .assessment import show_assessment
@@ -47,6 +51,27 @@ MENU = {
 
 def block_art(value):
     return value.replace("#", "█")
+
+
+def supported_server():
+    if sys.platform != "linux":
+        return False
+
+    try:
+        release = {}
+
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                release[key] = value.strip("\"'")
+
+        return (
+            release.get("ID") == "ubuntu"
+            and release.get("VERSION_ID") == "24.04"
+        )
+
+    except OSError:
+        return False
 
 
 def show_banner():
@@ -113,10 +138,17 @@ def show_banner():
         style=GOLD,
     )
 
-    console.print(
-        "Development Preview | Read-only Assessment",
-        style=GREY,
-    )
+    if supported_server():
+        console.print(
+            "Development Preview | Ubuntu VPS",
+            style=GREY,
+        )
+
+    else:
+        console.print(
+            "Development Preview | Interface Only",
+            style=GREY,
+        )
 
 
 def show_menu():
@@ -148,7 +180,41 @@ def main():
                 )
                 break
 
-            if choice == "5":
+            if choice in ("2", "3", "4", "6", "7"):
+
+                if not supported_server():
+                    console.print(
+                        "\nServer Management requires "
+                        "an Ubuntu 24.04 VPS.",
+                        style="yellow",
+                    )
+
+                elif os.geteuid() != 0:
+                    console.print(
+                        "\nAdministrator access required.",
+                        style="red",
+                    )
+
+                else:
+                    if choice == "7":
+                        from .maintenance_menu import show_maintenance_menu
+                        show_maintenance_menu()
+                    elif choice == "6":
+                        from .backup_menu import show_backup_menu
+                        show_backup_menu()
+                    elif choice == "2":
+                        from .security_menu import show_security_menu
+                        show_security_menu()
+                    elif choice == "3":
+                        from .vpn_server_menu import show_vpn_server_menu
+                        show_vpn_server_menu()
+                    else:
+                        from .vpn_menu import show_vpn_menu
+                        show_vpn_menu()
+
+                    continue
+
+            elif choice == "5":
                 show_assessment()
 
             elif choice in MENU:
@@ -156,6 +222,7 @@ def main():
                     f"\nSelected: {MENU[choice]}",
                     style=GOLD,
                 )
+
                 console.print(
                     "This module is under development."
                 )
@@ -166,7 +233,9 @@ def main():
                     style="red",
                 )
 
-            console.input("\nPress Enter to continue...")
+            console.input(
+                "\nPress Enter to continue..."
+            )
 
     except (KeyboardInterrupt, EOFError):
         console.print(
