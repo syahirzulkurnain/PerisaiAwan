@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+*.pem
+*.key
+*.ovpn
+secrets/
+backups/
+logs/
