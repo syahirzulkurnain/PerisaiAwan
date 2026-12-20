@@ -1,3 +1,5 @@
+![PerisaiAwan - VPS Security & OpenVPN Management Toolkit](assets/branding/github-banner.png)
+
 # PerisaiAwan
 
 VPS Security & OpenVPN Management Toolkit
