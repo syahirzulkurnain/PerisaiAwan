@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system
 
 console = Console()
@@ -93,7 +94,7 @@ def create_backup():
 
     if approval not in ('y', 'yes'):
         console.print("Backup cancelled.")
-        return None
+        return CANCELLED
 
     label = clean_backup_label(
         console.input("Backup purpose (optional): ")
@@ -198,4 +199,4 @@ def create_backup():
 
 
 if __name__ == "__main__":
-    create_backup()
+    run_stage(create_backup)

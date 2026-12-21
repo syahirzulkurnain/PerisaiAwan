@@ -1,10 +1,13 @@
 import os
 import re
+import stat
+import shutil
 import subprocess
 
 from pathlib import Path
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system, run_command
 from .backup import STATE_DIR, ensure_private_directory
 
@@ -24,6 +27,180 @@ PACKAGES = [
 ]
 
 
+KEY_MATERIAL_SUFFIXES = (
+    ".key", ".crt", ".pem", ".req", ".p12", ".csr", ".inline",
+)
+
+
+def root_owned(path):
+    return path.lstat().st_uid == 0
+
+
+def required_files():
+    return [
+        PKI_DIR / "ca.crt",
+        PKI_DIR / "private" / "ca.key",
+        PKI_DIR / "issued" / f"{SERVER_NAME}.crt",
+        PKI_DIR / "private" / f"{SERVER_NAME}.key",
+        PKI_DIR / "crl.pem",
+        PKI_DIR / "tls-crypt.key",
+    ]
+
+
+def pki_files():
+    files = []
+
+    for root, directories, names in os.walk(PKI_DIR):
+        for name in names:
+            files.append(Path(root) / name)
+
+    return files
+
+
+def encrypted_key(path):
+    with path.open("r") as file:
+        header = "".join(file.readline() for _ in range(4))
+
+    return (
+        "ENCRYPTED PRIVATE KEY" in header
+        or "Proc-Type: 4,ENCRYPTED" in header
+    )
+
+
+def index_subjects():
+    index = PKI_DIR / "index.txt"
+
+    if not index.is_file():
+        return []
+
+    return [
+        line.split("\t")[-1]
+        for line in index.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def pki_state():
+    """Classify the managed PKI directory.
+
+    absent    - no PKI directory
+    complete  - all required files present
+    empty     - incomplete attempt with no keys, certificates or
+                certificate records (safe to remove after confirmation)
+    resumable - an encrypted CA exists and only server, CRL or
+                tls-crypt steps are missing; no client identities
+    review    - anything else; never modified automatically
+    """
+    if not os.path.lexists(PKI_DIR):
+        return "absent"
+
+    info = PKI_DIR.lstat()
+
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or not root_owned(PKI_DIR)
+        or os.path.ismount(PKI_DIR)
+    ):
+        return "review"
+
+    if all(path.is_file() and path.stat().st_size for path in required_files()):
+        return "complete"
+
+    files = pki_files()
+
+    if any(path.is_symlink() for path in files):
+        return "review"
+
+    material = [
+        path for path in files
+        if path.name.endswith(KEY_MATERIAL_SUFFIXES)
+    ]
+
+    if not material and not index_subjects():
+        return "empty"
+
+    ca_cert = PKI_DIR / "ca.crt"
+    ca_key = PKI_DIR / "private" / "ca.key"
+
+    if not (ca_cert.is_file() and ca_key.is_file()):
+        return "review"
+
+    if not encrypted_key(ca_key):
+        return "review"
+
+    allowed = {
+        ca_cert,
+        ca_key,
+        PKI_DIR / "private" / f"{SERVER_NAME}.key",
+        PKI_DIR / "reqs" / f"{SERVER_NAME}.req",
+        PKI_DIR / "issued" / f"{SERVER_NAME}.crt",
+        PKI_DIR / "crl.pem",
+        PKI_DIR / "tls-crypt.key",
+        PKI_DIR / "inline" / f"{SERVER_NAME}.inline",
+    }
+
+    if any(path not in allowed for path in material):
+        return "review"
+
+    if any(
+        not re.search(rf"(?:^|/)CN={re.escape(SERVER_NAME)}(?:/|$)", subject)
+        for subject in index_subjects()
+    ):
+        return "review"
+
+    return "resumable"
+
+
+def remove_incomplete_pki():
+    """Delete the PKI directory only if it holds no key material."""
+    if pki_state() != "empty":
+        raise RuntimeError("PKI is not an empty incomplete attempt")
+
+    shutil.rmtree(PKI_DIR)
+
+    console.print(
+        "Incomplete PKI removed (no keys or certificates).",
+        style="green",
+    )
+
+
+def offer_cleanup():
+    state = pki_state()
+
+    if state == "empty":
+        console.print(
+            "\nThe incomplete PKI contains no CA, keys or certificates.",
+            style=GOLD,
+        )
+
+        answer = console.input(
+            "Remove it now so the stage can be retried? "
+            "(yes/y to remove, no/n or Enter to keep): "
+        ).strip().lower()
+
+        if answer in ("yes", "y"):
+            remove_incomplete_pki()
+        else:
+            console.print(
+                "Kept. Run the VPN PKI stage again to remove it and retry."
+            )
+
+    elif state == "resumable":
+        console.print(
+            "\nThe CA was created and is kept. Run the VPN PKI stage "
+            "again to complete the remaining steps "
+            "(the CA passphrase is required).",
+            style=GOLD,
+        )
+
+    elif state == "review":
+        console.print(
+            "PKI state requires manual review. "
+            "No files were deleted automatically.",
+            style="yellow",
+        )
+
+
 def preflight():
 
     data = assess_system()
@@ -39,7 +216,12 @@ def preflight():
     if not data["tun_present"]:
         raise RuntimeError("VPN TUN device not detected")
 
-    if os.path.lexists(PKI_DIR):
+    state = pki_state()
+
+    if state == "complete":
+        raise RuntimeError("PerisaiAwan PKI already exists")
+
+    if state == "review":
         raise RuntimeError(
             "Existing PerisaiAwan PKI requires review"
         )
@@ -94,7 +276,7 @@ def preflight():
         style="green",
     )
 
-    return True
+    return state
 
 
 def easyrsa_command(*arguments):
@@ -122,16 +304,7 @@ def easyrsa_command(*arguments):
 
 def validate_pki():
 
-    required = [
-        PKI_DIR / "ca.crt",
-        PKI_DIR / "private" / "ca.key",
-        PKI_DIR / "issued" / f"{SERVER_NAME}.crt",
-        PKI_DIR / "private" / f"{SERVER_NAME}.key",
-        PKI_DIR / "crl.pem",
-        PKI_DIR / "tls-crypt.key",
-    ]
-
-    for path in required:
+    for path in required_files():
 
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(
@@ -190,10 +363,13 @@ def validate_pki():
 def deploy_pki():
 
     original_umask = os.umask(0o077)
+    started = False
 
     try:
 
-        if not preflight():
+        state = preflight()
+
+        if not state:
             return False
 
         console.print(
@@ -206,6 +382,22 @@ def deploy_pki():
         console.print("Algorithm: Elliptic Curve")
         console.print("CA protection: Encrypted private key")
         console.print(f"PKI directory: {PKI_DIR}")
+
+        if state == "empty":
+            console.print(
+                "\nIncomplete PKI from a previous attempt detected. "
+                "It contains no CA, keys or certificates and will be "
+                "removed before the PKI is created again.",
+                style="yellow",
+            )
+
+        elif state == "resumable":
+            console.print(
+                "\nExisting PerisaiAwan CA detected. It will be kept and "
+                "only the missing steps will be completed. "
+                "Enter the existing CA passphrase when asked.",
+                style="yellow",
+            )
 
         console.print(
             "\nThe CA passphrase will be required "
@@ -220,7 +412,12 @@ def deploy_pki():
 
         if approval not in ("yes", "y"):
             console.print("Operation cancelled.")
-            return False
+            return CANCELLED
+
+        started = True
+
+        if state == "empty":
+            remove_incomplete_pki()
 
         subprocess.run(
             [
@@ -237,64 +434,86 @@ def deploy_pki():
 
         ensure_private_directory(STATE_DIR)
 
-        console.print(
-            "\n[1] Initialize certificate infrastructure",
-            style=GOLD,
-        )
+        server_key = PKI_DIR / "private" / f"{SERVER_NAME}.key"
+        server_req = PKI_DIR / "reqs" / f"{SERVER_NAME}.req"
+        server_crt = PKI_DIR / "issued" / f"{SERVER_NAME}.crt"
 
-        easyrsa_command("init-pki")
+        if not (PKI_DIR / "ca.crt").is_file():
+            console.print(
+                "\n[1] Initialize certificate infrastructure",
+                style=GOLD,
+            )
 
-        ensure_private_directory(PKI_DIR)
+            easyrsa_command("init-pki")
 
-        console.print(
-            "\n[2] Create Certificate Authority",
-            style=GOLD,
-        )
+            ensure_private_directory(PKI_DIR)
 
-        console.print(
-            "Set a strong CA passphrase and remember it."
-        )
+            console.print(
+                "\n[2] Create Certificate Authority",
+                style=GOLD,
+            )
 
-        easyrsa_command(
-            "--req-cn=PerisaiAwan-CA",
-            "build-ca",
-        )
+            console.print(
+                "Set a strong CA passphrase and remember it. "
+                "You will type it twice."
+            )
 
-        console.print(
-            "\n[3] Generate server certificate",
-            style=GOLD,
-        )
+            easyrsa_command(
+                "--req-cn=PerisaiAwan-CA",
+                "build-ca",
+            )
 
-        easyrsa_command(
-            "build-server-full",
-            SERVER_NAME,
-            "nopass",
-        )
+        if not server_crt.is_file():
+            console.print(
+                "\n[3] Generate server certificate",
+                style=GOLD,
+            )
 
-        console.print(
-            "\n[4] Generate Certificate Revocation List",
-            style=GOLD,
-        )
+            console.print("Enter the CA passphrase to sign it.")
 
-        easyrsa_command("gen-crl")
+            if server_key.is_file() and server_req.is_file():
+                easyrsa_command("sign-req", "server", SERVER_NAME)
 
-        console.print(
-            "\n[5] Generate TLS Crypt key",
-            style=GOLD,
-        )
+            elif server_key.exists() or server_req.exists():
+                raise RuntimeError(
+                    "Server key/request state requires review"
+                )
 
-        subprocess.run(
-            [
-                "openvpn",
-                "--genkey",
-                "secret",
-                str(PKI_DIR / "tls-crypt.key"),
-            ],
-            check=True,
-            timeout=20,
-        )
+            else:
+                easyrsa_command(
+                    "build-server-full",
+                    SERVER_NAME,
+                    "nopass",
+                )
 
-        os.chmod(PKI_DIR / "tls-crypt.key", 0o600)
+        if not (PKI_DIR / "crl.pem").is_file():
+            console.print(
+                "\n[4] Generate Certificate Revocation List",
+                style=GOLD,
+            )
+
+            console.print("Enter the CA passphrase to sign it.")
+
+            easyrsa_command("gen-crl")
+
+        if not (PKI_DIR / "tls-crypt.key").is_file():
+            console.print(
+                "\n[5] Generate TLS Crypt key",
+                style=GOLD,
+            )
+
+            subprocess.run(
+                [
+                    "openvpn",
+                    "--genkey",
+                    "secret",
+                    str(PKI_DIR / "tls-crypt.key"),
+                ],
+                check=True,
+                timeout=20,
+            )
+
+            os.chmod(PKI_DIR / "tls-crypt.key", 0o600)
 
         console.print(
             "\n[6] Validate PKI",
@@ -331,10 +550,14 @@ def deploy_pki():
             style="red",
         )
 
-        console.print(
-            "Packages or partial PKI files may remain. "
-            "Review before retrying."
-        )
+        if started:
+            try:
+                offer_cleanup()
+            except (OSError, RuntimeError, EOFError, KeyboardInterrupt) as cleanup_error:
+                console.print(
+                    f"PKI cleanup not completed: {cleanup_error}",
+                    style="yellow",
+                )
 
         return False
 
@@ -343,4 +566,4 @@ def deploy_pki():
 
 
 if __name__ == "__main__":
-    deploy_pki()
+    run_stage(deploy_pki)

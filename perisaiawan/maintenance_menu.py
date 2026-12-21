@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from .vpn_server import SERVICE, DATA_DIR
+from .vpn_server import SERVICE, DATA_DIR, boot_status
 from .vpn_revoke import (
     run,
     require_success,
@@ -292,18 +292,22 @@ def show_boot_status():
         "\n[bold #FFB432]VPN BOOT STARTUP[/]"
     )
 
-    state = run(
-        "systemctl", "is-enabled", SERVICE
-    ).stdout.strip() or "unknown"
+    summary, enabled, guarded = boot_status()
 
     console.print(f"Service: {SERVICE}")
-    console.print(f"Boot startup: {state.upper()}")
-
+    console.print(f"Boot startup: {summary}")
     console.print(
-        "VPN startup is managed by systemd. "
-        "CRL boot guard performs startup validation.",
-        style=GREY,
+        "CRL boot guard: "
+        + ("Installed (runs before every OpenVPN start)"
+           if guarded else "Not installed")
     )
+
+    if not (enabled and guarded):
+        console.print(
+            "Use Quick Deployment to enable boot startup "
+            "with the CRL boot guard.",
+            style="yellow",
+        )
 
 
 def show_maintenance_menu():

@@ -1,6 +1,7 @@
 import os
 import re
 import shlex
+import subprocess
 
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .vpn_server import (
 )
 
 from .vpn_control import connected_users
+from .vpn_users import certificate_pem, managed_exports
+from .pki import PKI_DIR
 from .vpn_revoke import run, require_success
 
 console = Console()
@@ -174,6 +177,57 @@ def removal_plan():
     }
 
 
+def current_ca_pem():
+    ca = PKI_DIR / "ca.crt"
+
+    if not ca.is_file():
+        return None
+
+    return certificate_pem(ca)
+
+
+def exported_profiles():
+    """Exported client profiles issued by this deployment's CA."""
+    try:
+        ca = current_ca_pem()
+
+        if ca is None:
+            return []
+
+        return managed_exports(ca)
+
+    except (OSError, subprocess.SubprocessError) as error:
+        console.print(
+            f"Exported profiles could not be inspected ({error}); "
+            "none will be deleted.",
+            style="yellow",
+            markup=False,
+        )
+        return []
+
+
+def show_export_notice(exports):
+    if exports:
+        console.print(
+            "\nExported profiles issued by this deployment:",
+            style=GOLD,
+        )
+
+        for path in exports:
+            console.print(f"  {path}", markup=False)
+
+        console.print(
+            "They contain client keys for this VPN. You will be asked "
+            "whether to delete them. Other .ovpn files are never touched."
+        )
+
+    console.print(
+        "Profiles already copied to other devices cannot be removed "
+        "from the server. They stop working because the CA is deleted.",
+        style="yellow",
+    )
+
+
 def show_remove_preview():
     console.print(
         "\n[bold #FFB432]REMOVE VPN SERVER PREVIEW[/]"
@@ -217,12 +271,26 @@ def show_remove_preview():
     table.add_row("VPN NAT", "Remove identified NAT block")
     table.add_row("VPN Configuration", "Delete after verification")
     table.add_row("PKI and Client Profiles", "Delete managed data")
+
+    exports = exported_profiles()
+
+    table.add_row(
+        "Exported Profiles (home)",
+        f"{len(exports)} found: delete after confirmation"
+        if exports else "None found",
+    )
+    table.add_row(
+        "Boot Startup",
+        "Disable; remove CRL boot guard",
+    )
     table.add_row("Global IPv4 Forwarding", "Restore disabled baseline")
     table.add_row("SSH Security", "Retain")
     table.add_row("UFW Firewall", "Retain")
     table.add_row("Fail2Ban", "Retain")
 
     console.print(table)
+
+    show_export_notice(exports)
 
     console.print(
         "\nFirewall removal simulation: PASS",

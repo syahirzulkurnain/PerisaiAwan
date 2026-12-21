@@ -14,6 +14,7 @@ from .vpn_server import (
     VPN_NETWORK,
     CONFIG_FILE,
     DATA_DIR,
+    boot_status,
 )
 
 from .vpn_control import connected_users
@@ -41,9 +42,7 @@ def show_server_status():
         "systemctl", "is-active", SERVICE
     ).stdout.strip() or "unknown"
 
-    startup = run(
-        "systemctl", "is-enabled", SERVICE
-    ).stdout.strip() or "unknown"
+    startup = boot_status()[0]
 
     forwarding = run(
         "sysctl", "-n", "net.ipv4.ip_forward"
@@ -73,7 +72,7 @@ def show_server_status():
         else service.upper(),
     )
 
-    table.add_row("Boot Startup", startup.upper())
+    table.add_row("Boot Startup", startup)
     table.add_row("Protocol", "UDP")
     table.add_row("Configured Port", str(VPN_PORT))
     table.add_row("VPN Network", str(VPN_NETWORK))

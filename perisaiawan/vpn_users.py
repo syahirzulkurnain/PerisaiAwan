@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system, run_command
 from .backup import STATE_DIR, ensure_private_directory
 from .pki import PKI_DIR, easyrsa_command, SERVER_NAME
@@ -17,6 +18,8 @@ console = Console()
 GOLD = "#FFB432"
 
 PROFILE_DIR = STATE_DIR / "profiles"
+
+HOME_ROOT = Path("/home")
 
 
 def validate_endpoint(endpoint):
@@ -110,6 +113,110 @@ def identity_exists(name):
     return False
 
 
+MAX_PROFILE_SIZE = 65536
+
+
+def profile_identity(text):
+    """Return the identity named in a PerisaiAwan profile header."""
+    match = re.match(
+        r"# PerisaiAwan VPN Profile\n# Identity: ([A-Za-z0-9][A-Za-z0-9_-]{0,30})\n",
+        text,
+    )
+
+    return match.group(1) if match else None
+
+
+def embedded_ca(text):
+    match = re.search(r"<ca>\n(.*?)\n</ca>", text, re.S)
+
+    return match.group(1).strip() if match else None
+
+
+def path_owner(path):
+    return path.lstat().st_uid
+
+
+def read_owned_profile(path, uid):
+    """Read a regular profile file owned by uid; None if unsuitable."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or path_owner(path) != uid
+        or info.st_size > MAX_PROFILE_SIZE
+    ):
+        return None
+
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def stale_export(path, name, uid, current_ca):
+    """True if path is a PerisaiAwan export for name from another CA."""
+    text = read_owned_profile(path, uid)
+
+    if text is None or profile_identity(text) != name:
+        return False
+
+    ca = embedded_ca(text)
+
+    return ca is not None and ca != current_ca
+
+
+def export_name_matches(filename, identity):
+    """Names written by Create (<id>.ovpn) or Export (<id>-export-<UTC>.ovpn)."""
+    return re.fullmatch(
+        rf"{re.escape(identity)}(?:-export-\d{{8}}-\d{{6}})?\.ovpn",
+        filename,
+    ) is not None
+
+
+def managed_exports(current_ca):
+    """Exported profiles demonstrably issued by the current deployment.
+
+    Only top-level <home>/<identity>[-export-<UTC>].ovpn files owned by the
+    home's account, carrying the PerisaiAwan header and the current CA
+    certificate, match.
+    Any other .ovpn file is never selected.
+    """
+    import pwd
+
+    found = []
+
+    for account in pwd.getpwall():
+        home = Path(account.pw_dir)
+
+        if account.pw_uid < 1000 or home.parent != HOME_ROOT:
+            continue
+
+        try:
+            candidates = sorted(home.glob("*.ovpn"))
+        except OSError:
+            continue
+
+        for path in candidates:
+            text = read_owned_profile(path, account.pw_uid)
+
+            if text is None:
+                continue
+
+            identity = profile_identity(text)
+
+            if (
+                identity is not None
+                and export_name_matches(path.name, identity)
+                and embedded_ca(text) == current_ca
+            ):
+                found.append(path)
+
+    return found
+
+
 def build_profile(name, endpoint):
 
     ca = certificate_pem(PKI_DIR / "ca.crt")
@@ -183,6 +290,8 @@ def create_vpn_user():
 
     import pwd
 
+    issuing = False
+
     try:
 
         administrator = os.environ.get("SUDO_USER", "")
@@ -247,10 +356,40 @@ def create_vpn_user():
 
         export = home / f"{name}.ovpn"
 
+        replace_stale = False
+
         if os.path.lexists(export):
-            raise RuntimeError(
-                "An exported profile with this name already exists"
+            if not stale_export(
+                export,
+                name,
+                account.pw_uid,
+                certificate_pem(PKI_DIR / "ca.crt"),
+            ):
+                raise RuntimeError(
+                    "A file with this name already exists in the "
+                    "administrator home. Choose another profile name."
+                )
+
+            console.print(
+                f"\nStale profile found: {export}",
+                style="yellow",
             )
+
+            console.print(
+                "It was exported by a previous PerisaiAwan deployment "
+                "(different CA) and cannot connect to this server."
+            )
+
+            stale = console.input(
+                "Replace the stale profile with the new one? "
+                "(yes/y to replace, no/n or Enter to cancel): "
+            ).strip().lower()
+
+            if stale not in ("yes", "y"):
+                console.print("Operation cancelled.")
+                return CANCELLED
+
+            replace_stale = True
 
         console.print(
             "\nVPN PROFILE REVIEW",
@@ -263,6 +402,9 @@ def create_vpn_user():
         console.print("Client private key: Passphrase protected")
         console.print(f"Export location: {export}")
 
+        if replace_stale:
+            console.print("Stale exported profile: Will be replaced")
+
         approval = console.input(
             "\nCreate VPN user? "
             "(yes/y to proceed, no/n or Enter to cancel): "
@@ -270,7 +412,7 @@ def create_vpn_user():
 
         if approval not in ("yes", "y"):
             console.print("Operation cancelled.")
-            return False
+            return CANCELLED
 
         console.print(
             "\nCreate a passphrase for the VPN client key.",
@@ -280,6 +422,8 @@ def create_vpn_user():
         console.print(
             "You will also be asked for the existing CA passphrase."
         )
+
+        issuing = True
 
         easyrsa_command(
             "build-client-full",
@@ -329,6 +473,14 @@ def create_vpn_user():
             profile,
         )
 
+        if replace_stale and stale_export(
+            export,
+            name,
+            account.pw_uid,
+            certificate_pem(PKI_DIR / "ca.crt"),
+        ):
+            export.unlink()
+
         write_private_file(
             export,
             profile,
@@ -371,13 +523,18 @@ def create_vpn_user():
             style="red",
         )
 
-        console.print(
-            "Partial certificate or profile files may remain. "
-            "Review before retrying."
-        )
+        if issuing:
+            console.print(
+                "Partial certificate or profile files may remain. "
+                "Review before retrying."
+            )
+        else:
+            console.print(
+                "No certificate or profile files were created."
+            )
 
         return False
 
 
 if __name__ == "__main__":
-    create_vpn_user()
+    run_stage(create_vpn_user)

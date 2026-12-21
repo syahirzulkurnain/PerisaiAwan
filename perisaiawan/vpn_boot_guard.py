@@ -61,6 +61,38 @@ def parse_expiry(value):
     ).replace(tzinfo=timezone.utc)
 
 
+def check_crl_dates(dates, now):
+    """Reject a CRL that is not yet valid or has expired.
+
+    `dates` is the output of `openssl crl -noout -lastupdate -nextupdate`.
+    """
+    values = dict(
+        line.split("=", 1)
+        for line in dates.splitlines()
+        if "=" in line
+    )
+
+    try:
+        last_update = datetime.strptime(
+            values["lastUpdate"].strip(),
+            "%b %d %H:%M:%S %Y %Z",
+        ).replace(tzinfo=timezone.utc)
+
+        next_update = datetime.strptime(
+            values["nextUpdate"].strip(),
+            "%b %d %H:%M:%S %Y %Z",
+        ).replace(tzinfo=timezone.utc)
+
+    except (KeyError, ValueError):
+        raise RuntimeError("CRL validity dates unavailable")
+
+    if now < last_update:
+        raise RuntimeError("CRL is not yet valid")
+
+    if now >= next_update:
+        raise RuntimeError("CRL has expired; renew the CRL")
+
+
 def validate_revocation_index(index, crl_text, now):
     serials = {
         int(serial.replace(":", ""), 16)
@@ -148,6 +180,17 @@ def verify_boot():
 
     if not SERVER_CRL.stat().st_mode & stat.S_IROTH:
         raise RuntimeError("Deployed CRL is not publicly readable")
+
+    check_crl_dates(
+        openssl(
+            "crl",
+            "-in", str(SERVER_CRL),
+            "-noout",
+            "-lastupdate",
+            "-nextupdate",
+        ),
+        datetime.now(timezone.utc),
+    )
 
     openssl(
         "verify",

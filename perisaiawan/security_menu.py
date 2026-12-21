@@ -5,6 +5,8 @@ import subprocess
 from rich.console import Console
 from rich.text import Text
 
+from .stage import EXIT_CANCELLED
+
 console = Console()
 
 GOLD = "#FFB432"
@@ -34,10 +36,14 @@ def run_module(module, *arguments):
         check=False,
     )
 
-    if result.returncode != 0:
+    if result.returncode == EXIT_CANCELLED:
+        console.print("\nOperation cancelled.", style="yellow")
+
+    elif result.returncode != 0:
         console.print(
-            f"\nModule exited with code {result.returncode}.",
-            style="yellow",
+            "\nOperation did not complete successfully "
+            f"(exit code {result.returncode}).",
+            style="red",
         )
 
 

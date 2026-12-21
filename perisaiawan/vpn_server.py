@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import shutil
 import ipaddress
@@ -7,7 +8,9 @@ import subprocess
 from pathlib import Path
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system, run_command
+from .backup import STATE_DIR, ensure_private_directory
 from .pki import PKI_DIR, SERVER_NAME, validate_pki
 
 console = Console()
@@ -24,6 +27,17 @@ SERVICE = "openvpn-server@perisaiawan.service"
 SERVER_DIR = Path("/etc/openvpn/server")
 DATA_DIR = SERVER_DIR / "perisaiawan"
 CONFIG_FILE = SERVER_DIR / "perisaiawan.conf"
+
+# Boot startup: systemd runs a root-owned copy of the CRL boot guard before
+# every OpenVPN start (boot, manual start, restart). A failed guard blocks the
+# start, so the VPN never runs with missing, invalid or expired CRL material.
+BOOT_GUARD = STATE_DIR / "vpn-boot-guard.py"
+BOOT_GUARD_SOURCE = Path(__file__).with_name("vpn_boot_guard.py")
+BOOT_DROP_IN = Path(
+    "/etc/systemd/system/"
+    "openvpn-server@perisaiawan.service.d/"
+    "20-perisaiawan-crl-guard.conf"
+)
 
 
 def checked_command(command):
@@ -234,6 +248,173 @@ verb 3
         file.write(configuration)
 
 
+def boot_drop_in_content():
+    return (
+        "# Managed by PerisaiAwan\n"
+        "[Service]\n"
+        f"ExecStartPre=/usr/bin/python3 -I {BOOT_GUARD}\n"
+    )
+
+
+def write_root_file(path, content, mode):
+    temporary = path.with_name(f".{path.name}.tmp")
+
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+
+    with os.fdopen(descriptor, "wb") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+
+    os.chmod(temporary, mode)
+    os.replace(temporary, path)
+
+
+def install_boot_guard():
+    ensure_private_directory(STATE_DIR)
+
+    write_root_file(
+        BOOT_GUARD,
+        BOOT_GUARD_SOURCE.read_bytes(),
+        0o700,
+    )
+
+    BOOT_DROP_IN.parent.mkdir(mode=0o755, exist_ok=True)
+
+    write_root_file(
+        BOOT_DROP_IN,
+        boot_drop_in_content().encode(),
+        0o644,
+    )
+
+    checked_command(["systemctl", "daemon-reload"])
+
+
+def boot_guard_installed():
+    try:
+        return (
+            BOOT_DROP_IN.is_file()
+            and not BOOT_DROP_IN.is_symlink()
+            and BOOT_DROP_IN.read_text(encoding="utf-8")
+            == boot_drop_in_content()
+            and BOOT_GUARD.is_file()
+            and BOOT_GUARD.read_bytes() == BOOT_GUARD_SOURCE.read_bytes()
+        )
+
+    except OSError:
+        return False
+
+
+def boot_status():
+    """Return (summary, enabled, guarded) from the real systemd state."""
+    result = run_command(["systemctl", "is-enabled", SERVICE])
+
+    state = result.stdout.strip() if result is not None else ""
+    enabled = state == "enabled"
+    guarded = boot_guard_installed()
+
+    if enabled and guarded:
+        summary = "ENABLED (CRL guard active)"
+    elif enabled:
+        summary = "ENABLED WITHOUT CRL GUARD"
+    elif guarded:
+        summary = "DISABLED (CRL guard installed)"
+    else:
+        summary = (state or "unknown").upper()
+
+    return summary, enabled, guarded
+
+
+def enable_boot_startup():
+    install_boot_guard()
+
+    guard = subprocess.run(
+        ["/usr/bin/python3", "-I", str(BOOT_GUARD)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    if guard.returncode != 0:
+        raise RuntimeError(
+            "CRL boot guard blocked startup: "
+            + (guard.stderr.strip() or "validation failed")
+        )
+
+    checked_command(["systemctl", "enable", SERVICE])
+
+    summary, enabled, guarded = boot_status()
+
+    if not (enabled and guarded):
+        raise RuntimeError(f"Boot startup not verified: {summary}")
+
+    return summary
+
+
+def configure_boot_startup():
+    """Enable boot startup for an existing, running deployment."""
+    try:
+        if not CONFIG_FILE.is_file():
+            raise RuntimeError("VPN server configuration not found")
+
+        checked_command(["systemctl", "is-active", SERVICE])
+
+        summary, enabled, guarded = boot_status()
+
+        console.print(
+            "\nVPN BOOT STARTUP",
+            style=f"bold {GOLD}",
+        )
+
+        console.print(f"Service: {SERVICE}")
+        console.print(f"Current state: {summary}")
+        console.print(
+            "Planned state: ENABLED, with the CRL boot guard run "
+            "before every start"
+        )
+        console.print(
+            "If the CRL or certificates are missing, invalid or "
+            "expired, OpenVPN will not start (fail closed)."
+        )
+
+        approval = console.input(
+            "\nEnable VPN boot startup? "
+            "(yes/y to proceed, no/n or Enter to cancel): "
+        ).strip().lower()
+
+        if approval not in ("yes", "y"):
+            console.print("Operation cancelled.")
+            return CANCELLED
+
+        summary = enable_boot_startup()
+
+        console.print(
+            f"\nVPN BOOT STARTUP: PASS ({summary})",
+            style="bold green",
+        )
+
+        return True
+
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as error:
+
+        console.print(
+            f"\nBoot startup configuration stopped: {error}",
+            style="red",
+        )
+
+        console.print("Boot startup was not enabled.")
+
+        return False
+
+
 def deploy_server():
 
     start_attempted = False
@@ -255,7 +436,7 @@ def deploy_server():
         console.print("IPv6: Block through VPN policy")
         console.print("VPN DNS: 1.1.1.1 / 1.0.0.1")
         console.print("Firewall port: Not opened")
-        console.print("Automatic startup: Pending")
+        console.print("Automatic startup: Enabled after CRL boot guard validation")
 
         approval = console.input(
             "\nConfigure and start OpenVPN? "
@@ -264,9 +445,11 @@ def deploy_server():
 
         if approval not in ("yes", "y"):
             console.print("Operation cancelled.")
-            return False
+            return CANCELLED
 
         create_server_config()
+
+        install_boot_guard()
 
         start_attempted = True
 
@@ -296,12 +479,15 @@ def deploy_server():
                 "Unexpected VPN tunnel address"
             )
 
+        boot = enable_boot_startup()
+
         console.print(
             "\nOPENVPN SERVER: PASS",
             style="bold green",
         )
 
         console.print(f"Service: {SERVICE}")
+        console.print(f"Boot startup: {boot}")
         console.print(f"UDP listener: {VPN_PORT}")
         console.print("VPN gateway: 10.8.0.1")
         console.print("Firewall access: Pending")
@@ -320,6 +506,7 @@ def deploy_server():
 
         if start_attempted:
             run_command(["systemctl", "stop", SERVICE])
+            run_command(["systemctl", "disable", SERVICE])
 
         console.print(
             f"\nServer deployment stopped: {error}",
@@ -334,5 +521,12 @@ def deploy_server():
         return False
 
 
+def main():
+    if "--enable-boot" in sys.argv:
+        return configure_boot_startup()
+
+    return deploy_server()
+
+
 if __name__ == "__main__":
-    deploy_server()
+    run_stage(main)

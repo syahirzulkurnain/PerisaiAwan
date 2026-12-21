@@ -1,6 +1,5 @@
 import os
 import sys
-import shutil
 import subprocess
 
 from pathlib import Path
@@ -8,12 +7,15 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from .administrator import load_record
 from .assessment import assess_system
+from .intrusion import previous_attempt_state
 from .backup import calculate_sha256
 from .backup_menu import available_backups, read_manifest
-from .pki import PKI_DIR, SERVER_NAME
+from .pki import PKI_DIR, SERVER_NAME, pki_state
 from .vpn_server import (
     SERVICE,
+    boot_status,
     VPN_PORT,
     VPN_NETWORK,
     CONFIG_FILE,
@@ -22,6 +24,7 @@ from .vpn_server import (
 from .vpn_control import connected_users
 from .vpn_lifecycle import load_vpn_users
 from .vpn_server_menu import validate_startup
+from .stage import EXIT_SUCCESS, EXIT_CANCELLED
 from .vpn_revoke import (
     run,
     verify_certificate,
@@ -40,6 +43,7 @@ ACTIONS = {
     "intrusion": ("intrusion", "--apply"),
     "pki": ("pki",),
     "server": ("vpn_server",),
+    "boot": ("vpn_server", "--enable-boot"),
     "network": ("vpn_network", "--apply"),
     "control": ("vpn_control",),
     "user": ("vpn_users",),
@@ -72,6 +76,14 @@ def administrator_ready():
     groups = probe("id", "-nG", user)
 
     return bool(groups and "sudo" in groups.split())
+
+
+def intrusion_state():
+    try:
+        return previous_attempt_state()
+
+    except Exception:
+        return "review"
 
 
 def backup_ready():
@@ -139,10 +151,20 @@ def deployment_plan():
             "Remote sudo administrator detected",
         )
     else:
+        record = load_record()
+
+        if record and record["status"] == "incomplete":
+            details = (
+                f"Incomplete administrator {record['username']}: "
+                "resume or remove"
+            )
+        else:
+            details = "Set up or reconnect as administrator"
+
         add(
             "Administrator Session",
             "PENDING",
-            "Set up or reconnect as administrator",
+            details,
             "administrator",
         )
 
@@ -220,11 +242,19 @@ def deployment_plan():
             "Fail2Ban SSH jail detected",
         )
 
-    elif not shutil.which("fail2ban-client"):
+    elif intrusion_state() == "clean":
         add(
             "Intrusion Protection",
             "PENDING",
             "Deploy Fail2Ban",
+            "intrusion",
+        )
+
+    elif intrusion_state() == "resume":
+        add(
+            "Intrusion Protection",
+            "PENDING",
+            "Retry Fail2Ban (previous attempt rolled back)",
             "intrusion",
         )
 
@@ -243,14 +273,37 @@ def deployment_plan():
         PKI_DIR / "crl.pem",
     ]
 
-    if all(path.is_file() for path in pki_files):
+    try:
+        state = pki_state()
+    except OSError:
+        state = "review"
+
+    if state == "complete" and all(
+        path.is_file() for path in pki_files
+    ):
         add("VPN PKI", "READY", "Required PKI files detected")
 
-    elif PKI_DIR.exists():
-        add("VPN PKI", "REVIEW", "Partial PKI configuration")
+    elif state == "absent":
+        add("VPN PKI", "PENDING", "Create VPN PKI", "pki")
+
+    elif state == "empty":
+        add(
+            "VPN PKI",
+            "PENDING",
+            "Retry PKI (incomplete attempt, no keys)",
+            "pki",
+        )
+
+    elif state == "resumable":
+        add(
+            "VPN PKI",
+            "PENDING",
+            "Complete PKI (existing CA kept)",
+            "pki",
+        )
 
     else:
-        add("VPN PKI", "PENDING", "Create VPN PKI", "pki")
+        add("VPN PKI", "REVIEW", "PKI requires manual review")
 
     active = probe(
         "systemctl", "is-active", SERVICE
@@ -260,11 +313,22 @@ def deployment_plan():
         try:
             validate_startup()
 
-            add(
-                "VPN Server",
-                "READY",
-                "OpenVPN active; CRL checks passed",
-            )
+            summary, enabled, guarded = boot_status()
+
+            if enabled and guarded:
+                add(
+                    "VPN Server",
+                    "READY",
+                    "OpenVPN active; boot startup with CRL guard",
+                )
+
+            else:
+                add(
+                    "VPN Server",
+                    "PENDING",
+                    f"Enable boot startup (currently {summary})",
+                    "boot",
+                )
 
         except Exception:
             add(
@@ -540,12 +604,29 @@ def quick_deployment():
             check=False,
         )
 
-        if result.returncode != 0:
+        if result.returncode == EXIT_CANCELLED:
             console.print(
-                "\nStage did not complete successfully.",
-                style="red",
+                f"\nStage cancelled: {pending['name']}",
+                style="yellow",
             )
 
+            console.input("\nPress Enter to return...")
+            return
+
+        if result.returncode != EXIT_SUCCESS:
+            console.print(
+                f"\nSTAGE FAILED: {pending['name']}",
+                style="bold red",
+            )
+
+            console.print(
+                "Review the messages above. "
+                "Run Quick Deployment again to reassess; "
+                "stages with a recoverable state offer "
+                "a retry or cleanup option."
+            )
+
+            console.input("\nPress Enter to return...")
             return
 
         if action == "administrator":

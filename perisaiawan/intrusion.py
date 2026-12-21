@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system, run_command
 from .backup import STATE_DIR, ensure_private_directory
 from .rollback import schedule_rollback, cancel_rollback
@@ -134,6 +135,127 @@ def checked_command(command):
     return result.stdout
 
 
+FAIL2BAN_DIR = Path("/etc/fail2ban")
+
+
+def root_owned(path):
+    return path.stat().st_uid == 0
+
+
+def fail2ban_installed():
+    package = run_command(
+        ["dpkg-query", "-W", "-f=${Status}", "fail2ban"]
+    )
+
+    return (
+        package is not None
+        and package.returncode == 0
+        and package.stdout.strip() == "install ok installed"
+    )
+
+
+def managed_inactive_configuration(text):
+    """Return True if text is exactly PerisaiAwan's disabled SSH jail."""
+    match = re.search(r"^port = (\d+)$", text, re.MULTILINE)
+
+    if match is None:
+        return False
+
+    port = int(match.group(1))
+
+    return 1 <= port <= 65535 and text == jail_configuration(port, False)
+
+
+def unmanaged_files(package_files):
+    """List files under /etc/fail2ban not owned by the package or us."""
+    unknown = []
+
+    for root, directories, files in os.walk(FAIL2BAN_DIR):
+        for name in files:
+            path = Path(root) / name
+
+            if path == CONFIG_FILE:
+                continue
+
+            if str(path) not in package_files:
+                unknown.append(path)
+
+    return unknown
+
+
+def previous_attempt_state():
+    """Classify existing Fail2Ban state before deployment.
+
+    Returns "clean" when nothing is installed, or "resume" when the only
+    existing state is PerisaiAwan's own disabled configuration left by a
+    rolled-back or interrupted attempt (with unmodified package files).
+    Raises RuntimeError for anything else, so that third-party Fail2Ban
+    installations are never modified.
+    """
+    if os.path.lexists(VERIFY_LINK):
+        raise RuntimeError(
+            "Existing intrusion transaction requires review"
+        )
+
+    installed = fail2ban_installed()
+
+    if not installed and not os.path.lexists(FAIL2BAN_DIR):
+        return "clean"
+
+    if (
+        not os.path.lexists(CONFIG_FILE)
+        or CONFIG_FILE.is_symlink()
+        or not CONFIG_FILE.is_file()
+        or not root_owned(CONFIG_FILE)
+        or not managed_inactive_configuration(
+            CONFIG_FILE.read_text(encoding="utf-8")
+        )
+    ):
+        raise RuntimeError(
+            "Existing Fail2Ban installation requires review"
+        )
+
+    package_files = set()
+
+    if installed:
+        listing = checked_command(["dpkg-query", "-L", "fail2ban"])
+        package_files = set(listing.splitlines())
+
+        verify = run_command(["dpkg", "--verify", "fail2ban"])
+
+        if verify is None:
+            raise RuntimeError("Fail2Ban package state unavailable")
+
+        # Only configuration matters here; documentation files excluded
+        # by minimal images are reported as missing and are ignored.
+        modified = [
+            line for line in verify.stdout.splitlines()
+            if line.split()
+            and Path(line.split()[-1]).is_relative_to(FAIL2BAN_DIR)
+        ]
+
+        if modified:
+            raise RuntimeError(
+                "Modified Fail2Ban configuration requires review"
+            )
+
+    if unmanaged_files(package_files):
+        raise RuntimeError(
+            "Existing Fail2Ban configuration requires review"
+        )
+
+    service = run_command(
+        ["systemctl", "is-active", "fail2ban.service"]
+    )
+
+    if service is not None and service.stdout.strip() == "active":
+        raise RuntimeError(
+            "Fail2Ban is already running and requires review"
+        )
+
+    return "resume"
+
+
 def preflight():
     data = assess_system()
 
@@ -167,27 +289,14 @@ def preflight():
     if "status: active" not in firewall.lower():
         raise RuntimeError("UFW firewall must be active")
 
-    package = run_command(
-        ["dpkg-query", "-W", "-f=${Status}", "fail2ban"]
-    )
+    resume = previous_attempt_state() == "resume"
 
-    if (
-        package is not None
-        and package.returncode == 0
-        and package.stdout.strip() == "install ok installed"
-    ):
-        raise RuntimeError(
-            "Existing Fail2Ban installation requires review"
-        )
-
-    if Path("/etc/fail2ban").exists():
-        raise RuntimeError(
-            "Existing Fail2Ban configuration requires review"
-        )
-
-    if os.path.lexists(VERIFY_LINK):
-        raise RuntimeError(
-            "Existing intrusion transaction requires review"
+    if resume:
+        console.print(
+            "Previous PerisaiAwan Fail2Ban attempt detected "
+            "(rolled back or interrupted). The managed installation "
+            "will be reused.",
+            style=GOLD,
         )
 
     simulation = subprocess.run(
@@ -218,7 +327,7 @@ def preflight():
         style="green",
     )
 
-    return username, connection, port
+    return username, connection, port, resume
 
 
 def jail_configuration(port, enabled):
@@ -265,7 +374,7 @@ def apply_intrusion_protection():
         if identity is None:
             return False
 
-        username, connection, port = identity
+        username, connection, port, resume = identity
 
         show_plan(port)
 
@@ -276,15 +385,21 @@ def apply_intrusion_protection():
 
         if approval not in ("yes", "y"):
             console.print("Operation cancelled.")
-            return False
+            return CANCELLED
 
         inactive = jail_configuration(port, False)
         active = jail_configuration(port, True)
 
-        CONFIG_DIR.mkdir(parents=True)
+        if resume:
+            # Verified PerisaiAwan-managed state from a previous attempt.
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            CONFIG_FILE.write_text(inactive)
 
-        with CONFIG_FILE.open("x") as file:
-            file.write(inactive)
+        else:
+            CONFIG_DIR.mkdir(parents=True)
+
+            with CONFIG_FILE.open("x") as file:
+                file.write(inactive)
 
         staged = True
 
@@ -493,8 +608,8 @@ def apply_intrusion_protection():
                     VERIFY_LINK.unlink()
 
             console.print(
-                "Installed packages or staged configuration "
-                "may remain. Review before retrying.",
+                "Fail2Ban is disabled. Run the stage again to "
+                "retry; the managed installation will be reused.",
                 style="yellow",
             )
 
@@ -509,7 +624,7 @@ def main():
         identity = preflight()
 
         if identity is not None:
-            username, connection, port = identity
+            username, connection, port, resume = identity
 
             show_plan(port)
 
@@ -521,6 +636,8 @@ def main():
             console.print(
                 "No package or configuration changes made."
             )
+
+            return True
 
     except (
         OSError,
@@ -534,6 +651,8 @@ def main():
             style="red",
         )
 
+    return False
+
 
 if __name__ == "__main__":
-    main()
+    run_stage(main)

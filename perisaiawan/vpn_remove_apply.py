@@ -11,6 +11,7 @@ from rich.console import Console
 from .backup import STATE_DIR, ensure_private_directory
 from .rollback import schedule_rollback, cancel_rollback
 from .vpn_remove import (
+    exported_profiles,
     removal_plan,
     show_remove_preview,
     delete_command,
@@ -21,6 +22,8 @@ from .vpn_server import (
     CONFIG_FILE,
     DATA_DIR,
     VPN_NETWORK,
+    BOOT_DROP_IN,
+    BOOT_GUARD,
 )
 from .vpn_users import PROFILE_DIR
 from .pki import PKI_DIR
@@ -37,11 +40,7 @@ UFW_FILES = [
     SYSCTL_FILE,
 ]
 
-DROP_IN = Path(
-    "/etc/systemd/system/"
-    "openvpn-server@perisaiawan.service.d/"
-    "20-perisaiawan-crl-guard.conf"
-)
+DROP_IN = BOOT_DROP_IN
 
 VPN_DIRECTORIES = [
     DATA_DIR,
@@ -228,7 +227,7 @@ def validate_delete_paths():
                 f"Unexpected VPN data directory: {path}"
             )
 
-    for path in (CONFIG_FILE, DROP_IN):
+    for path in (CONFIG_FILE, DROP_IN, BOOT_GUARD):
         if not os.path.lexists(path):
             continue
 
@@ -282,9 +281,14 @@ def cleanup_management_socket():
 def delete_vpn_data():
     validate_delete_paths()
 
-    for path in (CONFIG_FILE, DROP_IN):
+    for path in (CONFIG_FILE, DROP_IN, BOOT_GUARD):
         if path.exists():
             path.unlink()
+
+    try:
+        DROP_IN.parent.rmdir()
+    except OSError:
+        pass  # absent, or holds files PerisaiAwan does not manage
 
     link = STATE_DIR / "verify-network"
 
@@ -387,6 +391,20 @@ def remove_vpn_server():
     if confirmation != "REMOVE":
         console.print("Removal cancelled.")
         return
+
+    exports = exported_profiles()
+    delete_exports = False
+
+    if exports:
+        for path in exports:
+            console.print(f"  {path}", markup=False)
+
+        answer = console.input(
+            f"\nDelete these {len(exports)} exported profile(s) "
+            "from the server? (yes/y to delete, no/n or Enter to keep): "
+        ).strip().lower()
+
+        delete_exports = answer in ("yes", "y")
 
     folder, timer = prepare_rollback()
 
@@ -510,6 +528,17 @@ def remove_vpn_server():
 
         raise
 
+    removed_exports = 0
+
+    if delete_exports:
+        # Re-check each file against the CA before the PKI is deleted.
+        current = set(exported_profiles())
+
+        for path in exports:
+            if path in current:
+                path.unlink()
+                removed_exports += 1
+
     delete_vpn_data()
     shutil.rmtree(folder)
 
@@ -520,7 +549,13 @@ def remove_vpn_server():
 
     console.print("VPN certificates and managed profiles: Deleted")
     console.print("VPN firewall and NAT rules: Removed")
-    console.print("Boot startup: Disabled")
+    console.print("Boot startup: Disabled; CRL boot guard removed")
+
+    if exports:
+        console.print(
+            f"Exported profiles deleted: {removed_exports} "
+            f"of {len(exports)}"
+        )
     console.print("SSH, UFW and Fail2Ban: Retained")
     console.print("OpenVPN packages: Retained for redeployment")
 

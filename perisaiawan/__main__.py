@@ -8,7 +8,7 @@ from .assessment import show_assessment
 
 console = Console()
 
-VERSION = "0.1.0-beta"
+VERSION = "0.2.0-beta"
 AUTHOR = "syahirzulkurnain"
 
 GOLD = "#FFB432"

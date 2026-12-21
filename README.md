@@ -6,7 +6,7 @@ VPS Security & OpenVPN Management Toolkit
 
 Secure. Simple. Yours.
 
-[![Version](https://img.shields.io/badge/version-v0.1.0--beta-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases/tag/v0.1.0-beta)
+[![Version](https://img.shields.io/badge/version-v0.2.0--beta%20candidate-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Ubuntu 24.04 LTS](https://img.shields.io/badge/Ubuntu-24.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#requirements)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](#requirements)
@@ -28,7 +28,9 @@ The toolkit is intended for:
 - Cybersecurity learners studying server hardening and VPN operations
 - Laboratory and evaluation environments
 
-Version 0.1.0-beta is an early public beta. It is not a production-ready or
+Version 0.2.0-beta is a release candidate of an early public beta. It
+remediates the defects found in the v0.1.0-beta fresh-server UAT. It is not a
+production-ready or
 enterprise security product and does not replace an independent security
 assessment.
 
@@ -46,11 +48,13 @@ Not every operation has automatic rollback.
 | Configuration backups | Backup & Restore archives SSH, UFW and Fail2Ban configuration with a SHA-256 checksum. Quick Deployment does not move past its backup stage until a backup passes checksum verification. |
 | Guarded changes and timed rollback | SSH hardening, firewall activation, Fail2Ban deployment, VPN networking and the network changes made during VPN server removal arm a 300-second systemd rollback timer. The change is reverted unless access is confirmed in time. VPN user revocation arms a separate safety timer that stops the VPN service if the revocation does not complete. |
 | Administrator session verification | SSH hardening, firewall, Fail2Ban and VPN networking changes are applied by a non-root sudo administrator over SSH, then confirmed from a second, new SSH session before they are kept. |
-| Deployment reassessment | Quick Deployment re-reads the server state after every stage and marks each stage `READY`, `PENDING` or `REVIEW`. A stage marked `REVIEW` stops the wizard for manual inspection. |
+| Deployment reassessment | Quick Deployment re-reads the server state after every stage and marks each stage `READY`, `PENDING` or `REVIEW`. State left by an interrupted or failed PerisaiAwan stage is recognised and offered as a retry (`PENDING`). A stage marked `REVIEW` stops the wizard for manual inspection. |
+| Stage outcome reporting | Each stage exits with success, failure or cancellation. Quick Deployment reports a failed stage as `STAGE FAILED` and never continues with success guidance. |
 
 Administrator creation, PKI creation, VPN server configuration, VPN user
 creation, CRL renewal and system updates are confirmed before they run but do
-not have automatic rollback.
+not have automatic rollback. Administrator, Fail2Ban and PKI stages can be
+retried after a failure (see [Recovery behaviour](#recovery-behaviour)).
 
 ## Features
 
@@ -109,6 +113,15 @@ sudo apt install git python3-venv ufw
 sudo git clone https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
 ```
 
+To reproduce a specific published release, clone its tag instead, for example:
+
+```bash
+sudo git clone --branch v0.1.0-beta --single-branch https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
+```
+
+Replace the tag with the release you want, such as `v0.2.0-beta` once it is
+published.
+
 ### 4. Set up the Python environment
 
 ```bash
@@ -154,6 +167,25 @@ session, and VPN networking and server removal will not run.
    Keep the original session open until the stage reports a pass.
 5. The PKI stage asks for a CA passphrase, which is needed again whenever
    certificates are issued or revoked.
+6. The VPN server stage enables boot startup. A CRL boot guard runs before
+   every OpenVPN start and blocks the start if the CRL or certificates are
+   missing, invalid or expired.
+
+### Recovery behaviour
+
+A typing mistake or a late verification no longer blocks Quick Deployment.
+Run Quick Deployment again; the affected stage is shown as `PENDING` with a
+recovery option. Only state that PerisaiAwan can prove it created is changed.
+
+| Situation | Recovery offered |
+|---|---|
+| Administrator password not set (mismatch or interrupted) | Up to three password attempts during setup. On the next run: resume password setup, or remove the incomplete account after typing its username. Only the account recorded in `/var/lib/perisaiawan/administrator.json` is eligible; it must not be in use. Existing accounts are never modified. |
+| Fail2Ban verification not completed (rollback ran) | The stage can be retried and reuses the installed package. Allowed only when the sole non-package file is PerisaiAwan's disabled jail and no packaged Fail2Ban configuration was modified. Third-party installations stay in `REVIEW`. |
+| CA passphrase mismatch during PKI creation | An incomplete PKI with no keys, certificates or certificate records can be removed after confirmation and created again. If the encrypted CA already exists, only the missing server certificate, CRL or tls-crypt steps are completed. Any other PKI state stays in `REVIEW` and is never deleted. |
+| VPN boot startup not enabled (for example, deployed with v0.1.0-beta) | Quick Deployment offers to enable boot startup with the CRL boot guard. |
+
+The administrator account must still be verified by logging in with its SSH
+key and using sudo before SSH hardening is applied.
 
 SSH hardening disables root login, password authentication and
 keyboard-interactive authentication. It does not change the SSH port.
@@ -169,7 +201,7 @@ the VPN port (UDP 1194) there separately.
 | Firewall | None | Enables UFW: deny incoming, allow outgoing, deny routed, allow the SSH port in use |
 | Fail2Ban | `fail2ban`, `python3-systemd` | Adds an SSH jail in `/etc/fail2ban/jail.d/99-perisaiawan.local` (5 attempts in 10 minutes, 10-minute ban) |
 | VPN PKI | `openvpn`, `easy-rsa` | Creates a passphrase-protected certificate authority under `/var/lib/perisaiawan/pki` |
-| VPN server | None | Adds `/etc/openvpn/server/perisaiawan.conf` and runs `openvpn-server@perisaiawan` on UDP 1194 with subnet `10.8.0.0/24` |
+| VPN server | None | Adds `/etc/openvpn/server/perisaiawan.conf`, runs `openvpn-server@perisaiawan` on UDP 1194 with subnet `10.8.0.0/24`, and enables it at boot with the CRL boot guard (`/var/lib/perisaiawan/vpn-boot-guard.py`, run through the systemd drop-in `openvpn-server@perisaiawan.service.d/20-perisaiawan-crl-guard.conf`) |
 | VPN networking | None | Enables IPv4 forwarding and NAT for the VPN subnet, allows UDP 1194 and blocks VPN traffic to private and link-local destinations |
 | System Maintenance | Upgrades installed packages | Runs `apt-get upgrade` without removing packages, after a preview and confirmation |
 
@@ -215,33 +247,31 @@ or share them publicly.
 
 ## Validation Status
 
-Selected workflows were validated in an Ubuntu 24.04 VPS development lab:
-
-- SSH public-key authentication and administrator access.
-- UFW firewall and Fail2Ban configuration.
-- OpenVPN PKI and server deployment.
-- IPv4 VPN connectivity.
-- VPN profile creation, export and session control.
-- Certificate revocation and rejected reconnection.
-- CRL renewal.
-- Server removal and redeployment.
-- Configuration backup integrity and staging extraction.
-- Reboot persistence with a manually configured startup guard.
-
-This lab work covered individual workflows during development. The tagged
-v0.1.0-beta release has not completed full end-to-end validation.
+The v0.1.0-beta release completed a full fresh-server UAT on an Ubuntu 24.04
+VPS. The result was CONDITIONAL PASS: 38 test cases, with core security and VPN
+functions working (SSH hardening, UFW, Fail2Ban, OpenVPN connectivity
+without IPv6 or DNS leaks, revocation, CRL renewal, backup, removal and
+redeployment). The main weakness found was recovery from failed or
+interrupted stages. Version 0.2.0-beta addresses the seven UAT defects.
 
 | Area | Current status |
 |---|---|
-| Fresh-server UAT | Pending. End-to-end deployment of this release on a fresh VPS has not been performed. |
-| Regression testing | Pending. There is no automated test suite. Removal and redeployment needs regression testing, including a source fix for a stale management socket that required manual cleanup in one lab test. |
+| Automated regression tests | Added (`tests/`, Python `unittest`). Privileged operations are mocked; the tests do not replace VPS validation. |
+| v0.2.0-beta fresh-server regression | Pending. The remediation has not yet been validated on a fresh VPS. |
 | Independent security review | Pending. |
 | Configuration restore | Staging only. Backups are extracted to a private staging directory and live configuration is not restored. |
-| Automatic VPN boot configuration | Deferred. Deployment does not install the startup guard. Boot startup status can be viewed in System Maintenance. |
-| IPv6 and DNS leak protection | Configured through the VPN policy. Independent leak testing is pending. |
+| VPN boot startup | Enabled by deployment with a CRL boot guard. Reboot behaviour of v0.2.0-beta requires fresh-server validation. |
+| IPv6 and DNS leak protection | Verified for v0.1.0-beta with a Windows OpenVPN Connect client. |
 | System update recovery | Update application and failure recovery require further testing. |
-| CRL recovery | Recovery from an expired or damaged CRL is not automated. Routine CRL renewal is available. |
+| CRL recovery | An expired or damaged CRL blocks VPN startup (fail closed). Rebuilding a damaged CRL is not automated. Routine CRL renewal is available. |
+| Administrator accounts created by v0.1.0-beta | Not recorded as PerisaiAwan-created, so a partial account from v0.1.0-beta is not eligible for in-app removal. |
 | Security assessment | Selected baseline inspection, not a complete audit. |
+
+Run the tests on a development machine with:
+
+```bash
+python -m unittest discover -s tests -t .
+```
 
 ## Security Considerations
 
@@ -253,8 +283,13 @@ include the VPN PKI, OpenVPN configuration or client profiles.
 Never publish private SSH keys, VPN profiles, CA keys, server credentials,
 personal configuration archives or production server information.
 
-Removing the VPN server permanently deletes its managed PKI and VPN profiles.
-Existing exported copies become obsolete and should be handled securely.
+Removing the VPN server permanently deletes its managed PKI and VPN profiles,
+and removes the boot startup configuration. Exported profiles in
+administrator home directories that were issued by the deployment are listed
+and deleted only after confirmation; other `.ovpn` files are never touched.
+Copies already transferred to other devices cannot be removed from the server.
+They stop working because the CA is deleted, but should still be deleted
+securely.
 
 ## License
 

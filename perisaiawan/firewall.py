@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 from rich.console import Console
 
+from .stage import CANCELLED, run_stage
 from .assessment import assess_system, run_command
 from .backup import STATE_DIR, ensure_private_directory
 from .rollback import schedule_rollback, cancel_rollback
@@ -329,7 +330,7 @@ def apply_firewall():
 
         if approval not in ("yes", "y"):
             console.print("Operation cancelled.")
-            return False
+            return CANCELLED
 
         ensure_private_directory(STATE_DIR)
 
@@ -543,12 +544,16 @@ def main():
                 "No firewall configuration changed."
             )
 
+            return True
+
     except (OSError, RuntimeError, ValueError) as error:
         console.print(
             f"Preflight blocked: {error}",
             style="red",
         )
 
+    return False
+
 
 if __name__ == "__main__":
-    main()
+    run_stage(main)
