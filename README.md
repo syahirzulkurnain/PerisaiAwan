@@ -4,299 +4,252 @@
 
 VPS Security & OpenVPN Management Toolkit
 
-Secure. Simple. Yours.
-
-[![Version](https://img.shields.io/badge/version-v0.2.0--beta-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases/tag/v0.2.0-beta)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Ubuntu 24.04 LTS](https://img.shields.io/badge/Ubuntu-24.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#requirements)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](#requirements)
+**Secure. Simple. Yours.**
 
 Developed by Syahir Zulkurnain.
 
-## Overview
+[![Version](https://img.shields.io/badge/version-v0.2.0--beta-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases/tag/v0.2.0-beta)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Ubuntu 24.04 LTS](https://img.shields.io/badge/Ubuntu-24.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#3-system-requirements)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](#3-system-requirements)
 
-PerisaiAwan is an interactive terminal toolkit for securing an Ubuntu VPS and
-running a personal OpenVPN server on it. A single menu guides the operator
-through server hardening, VPN deployment, VPN user profiles, configuration
-backups and routine maintenance. Each workflow shows what it will change and
-asks for confirmation before it applies anything.
+## New to Linux or VPS? Start Here
 
-The toolkit is intended for:
+> [!TIP]
+> **👉 [Open the Beginner's Deployment Guide](docs/BEGINNERS-GUIDE.md)**
+>
+> No Linux, SSH or VPN experience is needed. The guide takes you through 20
+> steps, from renting an Ubuntu VPS to a working VPN on your Windows computer.
+> It tells you exactly which window to use, what to type, what you should
+> see, and what to do if something goes wrong.
 
-- Individual VPS operators securing a single server
-- Self-hosted VPN users running a personal OpenVPN service
-- Cybersecurity learners studying server hardening and VPN operations
-- Laboratory and evaluation environments
+## Contents
 
-Version 0.2.0-beta is an early public beta. It remediates the defects found
-in the v0.1.0-beta fresh-server UAT and passed a fresh-server regression test.
-It is not a production-ready or enterprise security product and does not replace an independent security
-assessment.
+1. [Product overview](#1-product-overview)
+2. [Features and capabilities](#2-features-and-capabilities)
+3. [System requirements](#3-system-requirements)
+4. [Quick Start for experienced users](#4-quick-start-for-experienced-users)
+5. [Beginner's Deployment Guide](#5-beginners-deployment-guide)
+6. [Security architecture overview](#6-security-architecture-overview)
+7. [Troubleshooting](#7-troubleshooting)
+8. [Technical documentation](#8-technical-documentation)
+9. [Known limitations and beta status](#9-known-limitations-and-beta-status)
+10. [License and author](#10-license-and-author)
 
-## Design Approach
+## 1. Product overview
 
-The main risk when hardening a remote server is losing access to it. Changes
-therefore follow a staged workflow. The safeguards below apply where stated.
-Not every operation has automatic rollback.
+PerisaiAwan is an interactive terminal toolkit that secures an Ubuntu VPS and
+runs your own personal OpenVPN server on it. One menu guides you through
+everything, and every change is explained and confirmed before it is applied.
 
-| Safeguard | Where it applies |
-|---|---|
-| Preflight checks | Change workflows check the operating system, root access and existing configuration before acting. They stop for manual review when they find custom SSH `Match` rules, existing UFW or NAT rules, or an existing Fail2Ban installation. |
-| Configuration previews | SSH hardening, firewall and Fail2Ban have a preview mode that changes nothing. These workflows and VPN networking display the planned settings before asking to apply them. Package installations are simulated first and refused if they would upgrade or remove other packages. |
-| Explicit confirmation | Every change requires a `yes` or `y` answer. Higher-risk changes also ask the operator to confirm recovery access and a recent backup. |
-| Configuration backups | Backup & Restore archives SSH, UFW and Fail2Ban configuration with a SHA-256 checksum. Quick Deployment does not move past its backup stage until a backup passes checksum verification. |
-| Guarded changes and timed rollback | SSH hardening, firewall activation, Fail2Ban deployment, VPN networking and the network changes made during VPN server removal arm a 300-second systemd rollback timer. The change is reverted unless access is confirmed in time. VPN user revocation arms a separate safety timer that stops the VPN service if the revocation does not complete. |
-| Administrator session verification | SSH hardening, firewall, Fail2Ban and VPN networking changes are applied by a non-root sudo administrator over SSH, then confirmed from a second, new SSH session before they are kept. |
-| Deployment reassessment | Quick Deployment re-reads the server state after every stage and marks each stage `READY`, `PENDING` or `REVIEW`. State left by an interrupted or failed PerisaiAwan stage is recognised and offered as a retry (`PENDING`). A stage marked `REVIEW` stops the wizard for manual inspection. |
-| Stage outcome reporting | Each stage exits with success, failure or cancellation. Quick Deployment reports a failed stage as `STAGE FAILED` and never continues with success guidance. |
+- **Secure.** Key-only SSH, a firewall, intrusion protection, an encrypted
+  certificate authority, and a VPN that will not start with an invalid
+  revocation list.
+- **Simple.** Quick Deployment works out what is already done and guides you
+  through the next stage. Risky changes are undone automatically if you lose
+  access.
+- **Yours.** Your server, your certificate authority and your VPN profiles.
+  No third-party VPN provider or account is involved.
 
-Administrator creation, PKI creation, VPN server configuration, VPN user
-creation, CRL renewal and system updates are confirmed before they run but do
-not have automatic rollback. Administrator, Fail2Ban and PKI stages can be
-retried after a failure (see [Recovery behaviour](#recovery-behaviour)).
+PerisaiAwan is intended for:
 
-## Features
+- individuals securing a single VPS
+- self-hosted VPN users who run a personal OpenVPN service
+- cybersecurity learners studying server hardening and VPN operations
+- laboratory and evaluation environments
 
-| Module | Capabilities |
-|---|---|
-| Quick Deployment | Assesses the server and works through deployment one stage at a time: compatibility, configuration backup, administrator session, SSH hardening, firewall, Fail2Ban, VPN PKI, OpenVPN server, VPN networking, session control and the first VPN user profile. Stages already in place are detected and left unchanged. |
-| Server Security Management | Hardening preflight, administrator account setup with an ED25519 SSH public key and sudo access, SSH hardening, UFW firewall management, Fail2Ban SSH intrusion protection and security assessment. |
-| VPN Server Management | Server status, start, stop and restart with certificate and CRL startup checks, guarded server removal, and deployment through the Quick Deployment wizard. |
-| VPN User Management | Create, list, export, disconnect and revoke VPN profiles, and view connected users. |
-| Security Assessment | Read-only report covering the operating system, resources, administrator access, TUN device, SSH authentication settings, UFW, Fail2Ban and OpenVPN status. |
-| Backup & Restore | Create, list, label and verify configuration backups, and restore a backup to a private staging directory for review. |
-| System Maintenance | System health, package list refresh, update preview and application, VPN certificate and CRL status, VPN boot startup status and CRL renewal. |
-
-## Requirements
-
-- Ubuntu 24.04 LTS VPS with systemd. Server management is disabled on other releases.
-- Python 3.12, the Ubuntu 24.04 default.
-- Root access for initial setup, then a non-root administrator account in the `sudo` group.
-- SSH access and a provider recovery console.
-- Public IPv4 connectivity and a TUN device (`/dev/net/tun`).
-- UFW installed. The firewall stage enables it, and the PKI and VPN networking stages require it to be active.
-- A dedicated server without conflicting firewall, NAT or routing configuration.
-
-Windows is supported for interface development and preview only.
-
-## Getting Started
-
-> **Beta software:** Use a disposable VPS or lab environment first.
-> Review the source and confirm recovery access before running privileged
-> operations. Do not deploy on production infrastructure without independent
-> security validation.
-
-### 1. Prepare an SSH key on your local computer
-
-The administrator account accepts ED25519 public keys only.
-
-```bash
-ssh-keygen -t ed25519
+```text
+ Your device                                   Your Ubuntu VPS
+ ┌──────────────────┐    encrypted VPN    ┌───────────────────────────────┐
+ │ OpenVPN Connect  │ ══════════════════▶ │ OpenVPN (UDP 1194)            │──▶ Internet
+ │ + .ovpn profile  │                     │ UFW · Fail2Ban · key-only SSH │
+ └──────────────────┘                     └───────────────────────────────┘
 ```
 
-Transfer only the public key to the VPS. Keep the private key and its
-passphrase on your local computer.
+## 2. Features and capabilities
 
-### 2. Install prerequisites
+| Module | What it does |
+|---|---|
+| **Quick Deployment** | Assesses the server and completes deployment one stage at a time: compatibility, backup, administrator, SSH hardening, firewall, Fail2Ban, VPN PKI, OpenVPN server, VPN networking, session control and the first VPN profile. Completed stages are detected and left unchanged. Failed stages can be retried. |
+| **Server Security Management** | Hardening preflight, administrator account with an ED25519 SSH key and sudo, SSH hardening, UFW firewall and Fail2Ban SSH protection. |
+| **VPN Server Management** | Server status, start, stop and restart with certificate and CRL checks, and guarded server removal. |
+| **VPN User Management** | Create, list, export, disconnect and revoke VPN profiles, and view connected users. |
+| **Security Assessment** | Read-only report covering the operating system, resources, administrator access, SSH, UFW, Fail2Ban and OpenVPN. |
+| **Backup & Restore** | Create, list, label and verify configuration backups, and restore a backup to a private staging directory for review. |
+| **System Maintenance** | System health, package updates with preview, certificate and CRL status, VPN boot startup status and CRL renewal. |
 
-On your Ubuntu VPS:
+VPN highlights:
+
+- OpenVPN over UDP 1194 with TLS 1.2 or later, `tls-crypt` and AES-GCM.
+- A passphrase-protected client key for every profile.
+- DNS through the tunnel (1.1.1.1 / 1.0.0.1) and IPv6 blocked to prevent leaks.
+- Starts automatically at boot behind a CRL boot guard.
+
+## 3. System requirements
+
+**Server**
+
+| Requirement | Details |
+|---|---|
+| Operating system | **Ubuntu 24.04 LTS** with systemd. Other releases are refused. |
+| Server type | A new, dedicated VPS without existing firewall, NAT, routing, Fail2Ban or custom SSH `Match` rules |
+| Network | Public IPv4 address. TUN device (`/dev/net/tun`, usually available on KVM plans). |
+| Access | Root access for the first setup, SSH, and the provider's browser or recovery console |
+| Software | `git`, `python3-venv` and `ufw` (Python 3.12 is the Ubuntu 24.04 default) |
+| Provider firewall, if any | Allow TCP 22 (SSH) and UDP 1194 (OpenVPN) |
+
+**Your computer**
+
+- An SSH client, such as OpenSSH, which is built into Windows 10 and 11.
+- An ED25519 SSH key pair.
+- An OpenVPN-compatible client. Validated with OpenVPN Connect for Windows.
+
+Windows is supported for interface development and preview only. Server
+management runs on the VPS.
+
+## 4. Quick Start for experienced users
+
+> [!WARNING]
+> Beta software. Use a disposable VPS first, review the source and keep the
+> provider's recovery console available.
+
+On the VPS, as root or a sudo user:
 
 ```bash
 sudo apt update
-sudo apt install git python3-venv ufw
-```
-
-### 3. Clone the repository
-
-```bash
-sudo git clone https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
-```
-
-To install a specific published release, clone its tag instead. For this
-release:
-
-```bash
+sudo apt install -y git python3-venv ufw
 sudo git clone --branch v0.2.0-beta --single-branch https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
-```
-
-Replace the tag to use another release, for example `v0.1.0-beta`.
-
-### 4. Set up the Python environment
-
-```bash
 sudo python3 -m venv /opt/perisaiawan/.venv
 sudo /opt/perisaiawan/.venv/bin/python -m pip install -r /opt/perisaiawan/requirements.txt
-```
-
-### 5. Launch PerisaiAwan
-
-Run this from an SSH session on the VPS:
-
-```bash
 sudo --preserve-env=SSH_CONNECTION /bin/sh -c 'cd /opt/perisaiawan && .venv/bin/python -m perisaiawan'
 ```
 
-Select **Quick Deployment** and follow the interactive instructions.
+Then choose **1. Quick Deployment**:
 
-### Session requirements
-
-PerisaiAwan uses two environment variables to confirm who is making changes and
-how they are connected:
-
-- `SUDO_USER` identifies the administrator who launched PerisaiAwan through sudo.
-- `SSH_CONNECTION` identifies the SSH session in use, including its port.
-
-sudo resets the environment by default, which removes `SSH_CONNECTION`. The
-launch command preserves it. If it is missing, Apply mode for SSH hardening, firewall
-and Fail2Ban is refused, Quick Deployment cannot verify the administrator
-session, and VPN networking and server removal will not run.
-
-### Typical first deployment
-
-1. Launch PerisaiAwan over SSH and open Quick Deployment. After the
-   compatibility check, the first stage creates a configuration backup.
-2. If no verified administrator session is detected, Quick Deployment offers to
-   create an administrator account. Enter a username (default `perisaiadmin`)
-   and your ED25519 public key, then set a password for sudo. Root access is
-   retained at this point.
-3. Reconnect as the administrator using your SSH key, confirm that sudo works,
-   and launch Quick Deployment again.
-4. Continue through each stage. Guarded stages display a verification command
-   that must be run from a new SSH session before the rollback timer expires.
-   Keep the original session open until the stage reports a pass.
-5. The PKI stage asks for a CA passphrase, which is needed again whenever
-   certificates are issued or revoked.
-6. The VPN server stage enables boot startup. A CRL boot guard runs before
-   every OpenVPN start and blocks the start if the CRL or certificates are
-   missing, invalid or expired.
-
-### Recovery behaviour
-
-A typing mistake or a late verification no longer blocks Quick Deployment.
-Run Quick Deployment again; the affected stage is shown as `PENDING` with a
-recovery option. Only state that PerisaiAwan can prove it created is changed.
-
-| Situation | Recovery offered |
-|---|---|
-| Administrator password not set (mismatch or interrupted) | Up to three password attempts during setup. On the next run: resume password setup, or remove the incomplete account after typing its username. Only the account recorded in `/var/lib/perisaiawan/administrator.json` is eligible; it must not be in use. Existing accounts are never modified. |
-| Fail2Ban verification not completed (rollback ran) | The stage can be retried and reuses the installed package. Allowed only when the sole non-package file is PerisaiAwan's disabled jail and no packaged Fail2Ban configuration was modified. Third-party installations stay in `REVIEW`. |
-| CA passphrase mismatch during PKI creation | An incomplete PKI with no keys, certificates or certificate records can be removed after confirmation and created again. If the encrypted CA already exists, only the missing server certificate, CRL or tls-crypt steps are completed. Any other PKI state stays in `REVIEW` and is never deleted. |
-| VPN boot startup not enabled (for example, deployed with v0.1.0-beta) | Quick Deployment offers to enable boot startup with the CRL boot guard. |
-
-The administrator account must still be verified by logging in with its SSH
-key and using sudo before SSH hardening is applied.
-
-SSH hardening disables root login, password authentication and
-keyboard-interactive authentication. It does not change the SSH port.
-
-If the VPS provider uses an external firewall, allow the SSH port (TCP) and
-the VPN port (UDP 1194) there separately.
-
-### Packages and system changes
-
-| Workflow | Packages installed | Main changes |
-|---|---|---|
-| SSH hardening | None | Adds `/etc/ssh/sshd_config.d/00-perisaiawan.conf` |
-| Firewall | None | Enables UFW: deny incoming, allow outgoing, deny routed, allow the SSH port in use |
-| Fail2Ban | `fail2ban`, `python3-systemd` | Adds an SSH jail in `/etc/fail2ban/jail.d/99-perisaiawan.local` (5 attempts in 10 minutes, 10-minute ban) |
-| VPN PKI | `openvpn`, `easy-rsa` | Creates a passphrase-protected certificate authority under `/var/lib/perisaiawan/pki` |
-| VPN server | None | Adds `/etc/openvpn/server/perisaiawan.conf`, runs `openvpn-server@perisaiawan` on UDP 1194 with subnet `10.8.0.0/24`, and enables it at boot with the CRL boot guard (`/var/lib/perisaiawan/vpn-boot-guard.py`, run through the systemd drop-in `openvpn-server@perisaiawan.service.d/20-perisaiawan-crl-guard.conf`) |
-| VPN networking | None | Enables IPv4 forwarding and NAT for the VPN subnet, allows UDP 1194 and blocks VPN traffic to private and link-local destinations |
-| System Maintenance | Upgrades installed packages | Runs `apt-get upgrade` without removing packages, after a preview and confirmation |
-
-Packages are installed with `--no-install-recommends`. The OpenVPN server uses
-TLS 1.2 or later, `tls-crypt`, AES-GCM data ciphers and CRL checking. It pushes
-DNS servers 1.1.1.1 and 1.0.0.1 to clients and blocks IPv6 through the tunnel.
-
-PerisaiAwan keeps its backups, PKI, profiles and transaction records in
-`/var/lib/perisaiawan`, which must be root-owned and private.
-
-## VPN Client Setup
-
-1. Create a profile through **VPN User Management > Create VPN User**, or in the
-   final Quick Deployment stage. Enter a profile name, set a passphrase for the
-   client key and enter the CA passphrase. The profile is stored on the server
-   in `/var/lib/perisaiawan/profiles`, readable by root only.
-2. Export it through **VPN User Management > Export VPN Profile**. PerisaiAwan
-   must be launched through sudo from the administrator account. The export is
-   written to the administrator's home directory as
-   `<profile-name>-export-<YYYYMMDD-HHMMSS>.ovpn` (UTC timestamp), owned by the
-   administrator with permissions `600`. Revoked or mismatched profiles are not
-   exported.
-3. Transfer the file from your local computer:
+1. Create the configuration backup and the administrator account. You need your `ssh-ed25519` public key.
+2. Reconnect as the administrator, check `sudo`, and launch PerisaiAwan again from that session. Every later stage must run from the administrator session.
+3. Continue stage by stage. SSH hardening, firewall, Fail2Ban and VPN networking display a verification command. Run it from a **new** administrator SSH session within **300 seconds**, or the change is rolled back.
+4. The PKI stage creates the CA passphrase. You need it again to create users, revoke users and renew the CRL. It cannot be recovered.
+5. The final stage creates a profile at `~/<profile-name>.ovpn` in the administrator's home directory. Copy it to your device:
 
    ```bash
-   scp <admin-user>@<vps-address>:~/<profile-name>-export-<timestamp>.ovpn .
+   scp <ADMIN-USER>@<VPS-IP>:~/<PROFILE-NAME>.ovpn .
    ```
 
-   Add `-P <ssh-port>` if SSH does not use port 22. The exported file belongs
-   to the administrator, so the transfer does not need sudo. Delete the
-   exported copy from the VPS once the transfer is complete.
-4. Import the profile into an OpenVPN-compatible client.
-5. Connect using the client key passphrase.
-6. Verify connectivity and confirm that your public IPv4 address is the VPS
-   address.
+Renew the CRL before its 180-day validity ends (see [CRL renewal](#crl-renewal-every-180-days)).
+`--preserve-env=SSH_CONNECTION` is required; the security stages use it to
+protect your current session. To use another release, replace the tag, for
+example `v0.1.0-beta`.
 
-Disconnecting a user ends the current session only. The certificate stays
-valid and the client may reconnect. Revoking a user invalidates the
-certificate permanently.
+## 5. Beginner's Deployment Guide
 
-Treat VPN profiles as sensitive credentials. Do not commit them to GitHub
-or share them publicly.
+The **[Beginner's Deployment Guide](docs/BEGINNERS-GUIDE.md)** is written for
+people with little or no experience of Linux, SSH, certificates or VPNs. Every
+step explains what you are doing, why, where to type it, the exact command,
+the expected result, and what to do if it fails.
 
-## Validation Status
-
-The v0.1.0-beta release completed a full fresh-server UAT on an Ubuntu 24.04
-VPS. The result was CONDITIONAL PASS: 38 test cases, with core security and VPN
-functions working (SSH hardening, UFW, Fail2Ban, OpenVPN connectivity
-without IPv6 or DNS leaks, revocation, CRL renewal, backup, removal and
-redeployment). The main weakness found was recovery from failed or
-interrupted stages.
-
-Version 0.2.0-beta fixes the seven UAT defects. It passed an 18-case regression
-test on a freshly installed Ubuntu 24.04 VPS, covering administrator,
-Fail2Ban and PKI recovery, stage outcome reporting, VPN removal and
-redeployment, client connectivity, reboot persistence, and CRL rejection by
-the boot guard under systemd. See the [changelog](CHANGELOG.md) for details.
-
-| Area | Current status |
+| Part | Steps |
 |---|---|
-| Automated regression tests | `tests/`, Python `unittest`. Privileged operations are mocked. The suite also passes on Ubuntu 24.04. |
-| v0.2.0-beta fresh-server regression | Passed (18 of 18 cases) on Ubuntu 24.04. |
-| Independent security review | Pending. |
-| Configuration restore | Staging only. Backups are extracted to a private staging directory and live configuration is not restored. |
-| VPN boot startup | Enabled by deployment with a CRL boot guard. Verified across a reboot; a missing or expired CRL blocks startup. |
-| IPv6 and DNS leak protection | Verified with a Windows OpenVPN Connect client (v0.1.0-beta and v0.2.0-beta). Not tested with other clients. |
-| System update recovery | Update application and failure recovery require further testing. |
-| CRL recovery | An expired or damaged CRL blocks VPN startup (fail closed). Rebuilding a damaged CRL is not automated. Routine CRL renewal is available. |
-| Administrator accounts created by v0.1.0-beta | Not recorded as PerisaiAwan-created, so a partial account from v0.1.0-beta is not eligible for in-app removal. |
-| Security assessment | Selected baseline inspection, not a complete audit. |
+| 1. Prepare | 01 Purchase an Ubuntu VPS · 02 Prepare Windows PowerShell · 03 Generate an SSH key · 04 Configure SSH key access · 05 Connect to the VPS |
+| 2. Install | 06 Install prerequisites · 07 Download the release · 08 Install, launch and back up |
+| 3. Secure | 09 Create the administrator · 10 Verify administrator access · 11 SSH hardening · 12 Firewall · 13 Intrusion protection |
+| 4. Deploy the VPN | 14 VPN PKI · 15 OpenVPN server · 16 VPN networking and session control · 17 First VPN user |
+| 5. Connect | 18 Transfer the profile · 19 Import into OpenVPN Connect · 20 Connect and verify |
 
-Run the tests on a development machine with:
+The guide also includes a
+[password and passphrase reference](docs/BEGINNERS-GUIDE.md#passwords-and-passphrases),
+which explains every credential you create, who needs it and how to store it.
 
-```bash
-python -m unittest discover -s tests -t .
-```
+> [!IMPORTANT]
+> **VPN users only need their own `.ovpn` profile and its client key
+> passphrase.** They never need the server, administrator or CA credentials.
 
-## Security Considerations
+## 6. Security architecture overview
 
-Always maintain recovery access and a recent backup before applying changes.
+| Layer | Protection |
+|---|---|
+| **Access** | A dedicated sudo administrator with an ED25519 key. SSH allows public keys only. Root login and password login are disabled. |
+| **Firewall** | UFW denies incoming and routed traffic by default and allows only SSH and, after VPN networking, UDP 1194. |
+| **Intrusion protection** | Fail2Ban bans an address for 10 minutes after 5 failed SSH logins in 10 minutes. |
+| **Certificate authority** | An elliptic-curve CA with an encrypted private key, stored in `/var/lib/perisaiawan/pki` (root only). Every client key is passphrase protected. |
+| **VPN** | OpenVPN with TLS 1.2+, `tls-crypt`, AES-GCM and CRL checking. DNS is pushed through the tunnel, IPv6 is blocked, and VPN clients cannot reach private or link-local addresses. |
+| **Fail-closed startup** | A CRL boot guard runs before every OpenVPN start. A missing, invalid or expired CRL or certificate keeps the VPN off. |
 
-Configuration backups cover SSH, UFW and Fail2Ban settings only. They do not
-include the VPN PKI, OpenVPN configuration or client profiles.
+How PerisaiAwan protects you while it makes changes:
 
-Never publish private SSH keys, VPN profiles, CA keys, server credentials,
-personal configuration archives or production server information.
+- **Preview and confirm.** Every change is shown first and needs an explicit `yes`/`y`.
+- **Backup first.** Quick Deployment requires a verified configuration backup before changing anything.
+- **Timed rollback.** SSH, firewall, Fail2Ban and VPN networking changes are temporary until verified from a **new** SSH session. They are undone automatically after 300 seconds otherwise.
+- **Safe recovery.** Failed stages can be retried. PerisaiAwan only cleans up what it can prove it created, and never touches existing accounts, third-party configuration or valid keys.
+- **No secret handling.** Passwords and passphrases are typed directly into `passwd`, Easy-RSA and OpenSSL, and are never logged or stored by PerisaiAwan.
 
-Removing the VPN server permanently deletes its managed PKI and VPN profiles,
-and removes the boot startup configuration. Exported profiles in
-administrator home directories that were issued by the deployment are listed
-and deleted only after confirmation; other `.ovpn` files are never touched.
-Copies already transferred to other devices cannot be removed from the server.
-They stop working because the CA is deleted, but should still be deleted
-securely.
+Never publish private SSH keys, VPN profiles, CA keys, server credentials or
+configuration archives.
 
-## License
+## 7. Troubleshooting
+
+| Problem | Where to look |
+|---|---|
+| Cannot connect over SSH, or the host key changed | [SSH connection failure](docs/BEGINNERS-GUIDE.md#ssh-connection-failure), [Host key changed](docs/BEGINNERS-GUIDE.md#ssh-host-key-changed-after-vps-reinstallation) |
+| `Permission denied (publickey)` | [SSH public key authentication failure](docs/BEGINNERS-GUIDE.md#ssh-public-key-authentication-failure) |
+| `/opt/perisaiawan` already exists | [Repository directory already exists](docs/BEGINNERS-GUIDE.md#repository-directory-already-exists) |
+| sudo does not work for the administrator | [Administrator sudo access failure](docs/BEGINNERS-GUIDE.md#administrator-sudo-access-failure) |
+| Verification window expired, or the change was rolled back | [SSH hardening timeout](docs/BEGINNERS-GUIDE.md#ssh-hardening-verification-timeout), [Firewall timeout](docs/BEGINNERS-GUIDE.md#firewall-verification-timeout), [Automatic rollback](docs/BEGINNERS-GUIDE.md#automatic-rollback) |
+| Forgotten CA passphrase | [Forgotten CA passphrase](docs/BEGINNERS-GUIDE.md#forgotten-ca-passphrase) |
+| VPN asks for a password, or rejects the passphrase | [Incorrect VPN client passphrase](docs/BEGINNERS-GUIDE.md#incorrect-vpn-client-passphrase) |
+| Profile download fails | [SCP permission errors](docs/BEGINNERS-GUIDE.md#scp-permission-errors) |
+| VPN does not connect, or has no internet | [OpenVPN connection failure](docs/BEGINNERS-GUIDE.md#openvpn-connection-failure), [Connected but no internet](docs/BEGINNERS-GUIDE.md#vpn-connected-but-no-internet-access) |
+
+A stage marked `REVIEW` found configuration that PerisaiAwan did not create.
+It makes no automatic changes in that case. A `STAGE FAILED` message is safe
+to retry: run Quick Deployment again.
+
+## 8. Technical documentation
+
+| Document | Contents |
+|---|---|
+| [Beginner's Deployment Guide](docs/BEGINNERS-GUIDE.md) | Full deployment walkthrough, credentials, day-to-day tasks and troubleshooting |
+| [Technical Reference](docs/TECHNICAL-REFERENCE.md) | Safeguards, session requirements, stage details, recovery behaviour, packages and files changed, VPN profiles, removal, validation status and tests |
+| [Changelog](CHANGELOG.md) | Changes in each release and upgrade notes |
+| [Releases](https://github.com/syahirzulkurnain/PerisaiAwan/releases) | Published versions and release notes |
+
+## 9. Known limitations and beta status
+
+Version **0.2.0-beta** is an early public beta. It fixes the defects found in
+the v0.1.0-beta fresh-server acceptance test and passed an 18-case
+fresh-server regression test on Ubuntu 24.04. It is **not** a production-ready
+or enterprise security product, and it does not replace an independent
+security assessment.
+
+- **Independent security review:** pending.
+- **CRL lifetime:** the revocation list is valid for 180 days and must be renewed before it expires (see below). Recovery from an expired or damaged CRL is not automated.
+- **CA passphrase:** cannot be recovered. Losing it means removing and redeploying the VPN and issuing new profiles.
+- **Configuration restore** extracts backups to a staging directory only. Live configuration is not restored automatically.
+- **Backups** cover SSH, UFW and Fail2Ban settings only, not the VPN PKI or profiles.
+- **Leak protection** was verified with OpenVPN Connect on Windows only.
+- **System update** application and failure recovery need further testing.
+- **Concurrent sessions:** running several PerisaiAwan sessions at once is not prevented. Use one at a time.
+- **Upgrading from v0.1.0-beta:** partial administrator accounts created by v0.1.0-beta are not eligible for in-app removal. See the [changelog](CHANGELOG.md).
+
+### CRL renewal every 180 days
+
+> [!WARNING]
+> The certificate revocation list (CRL) is valid for **180 days** from when it
+> was created or last renewed. When it expires, the CRL boot guard **stops the
+> VPN from starting**, and all VPN users are disconnected. Renewal in
+> PerisaiAwan requires the VPN server to be running, so **renew before the
+> expiry date**.
+
+Supported renewal procedure, from the administrator SSH session:
+
+1. Launch PerisaiAwan and open **System Maintenance (`7`) > VPN Certificate & CRL Status (`5`)**. Check the **Revocation List (CRL)** row: `Days Left` and `Status`. The status changes to `REVIEW` when 30 days or fewer remain.
+2. Open **System Maintenance (`7`) > Renew CRL (`7`)**, confirm, and enter the CA passphrase.
+3. Confirm `CRL RENEWAL: PASS` and the new expiry date. Existing VPN profiles keep working, and no restart is required.
+
+Set a calendar reminder about 30 days before the expiry shown in step 1.
+Details: [Beginner's Guide - Renewing the CRL](docs/BEGINNERS-GUIDE.md#renewing-the-crl-every-180-days).
+
+## 10. License and author
 
 Released under the [MIT License](LICENSE).
 
