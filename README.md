@@ -6,7 +6,7 @@ VPS Security & OpenVPN Management Toolkit
 
 Secure. Simple. Yours.
 
-[![Version](https://img.shields.io/badge/version-v0.2.0--beta%20candidate-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases)
+[![Version](https://img.shields.io/badge/version-v0.2.0--beta-orange)](https://github.com/syahirzulkurnain/PerisaiAwan/releases/tag/v0.2.0-beta)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Ubuntu 24.04 LTS](https://img.shields.io/badge/Ubuntu-24.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#requirements)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](#requirements)
@@ -28,10 +28,9 @@ The toolkit is intended for:
 - Cybersecurity learners studying server hardening and VPN operations
 - Laboratory and evaluation environments
 
-Version 0.2.0-beta is a release candidate of an early public beta. It
-remediates the defects found in the v0.1.0-beta fresh-server UAT. It is not a
-production-ready or
-enterprise security product and does not replace an independent security
+Version 0.2.0-beta is an early public beta. It remediates the defects found
+in the v0.1.0-beta fresh-server UAT and passed a fresh-server regression test.
+It is not a production-ready or enterprise security product and does not replace an independent security
 assessment.
 
 ## Design Approach
@@ -113,14 +112,14 @@ sudo apt install git python3-venv ufw
 sudo git clone https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
 ```
 
-To reproduce a specific published release, clone its tag instead, for example:
+To install a specific published release, clone its tag instead. For this
+release:
 
 ```bash
-sudo git clone --branch v0.1.0-beta --single-branch https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
+sudo git clone --branch v0.2.0-beta --single-branch https://github.com/syahirzulkurnain/PerisaiAwan.git /opt/perisaiawan
 ```
 
-Replace the tag with the release you want, such as `v0.2.0-beta` once it is
-published.
+Replace the tag to use another release, for example `v0.1.0-beta`.
 
 ### 4. Set up the Python environment
 
@@ -252,16 +251,22 @@ VPS. The result was CONDITIONAL PASS: 38 test cases, with core security and VPN
 functions working (SSH hardening, UFW, Fail2Ban, OpenVPN connectivity
 without IPv6 or DNS leaks, revocation, CRL renewal, backup, removal and
 redeployment). The main weakness found was recovery from failed or
-interrupted stages. Version 0.2.0-beta addresses the seven UAT defects.
+interrupted stages.
+
+Version 0.2.0-beta fixes the seven UAT defects. It passed an 18-case regression
+test on a freshly installed Ubuntu 24.04 VPS, covering administrator,
+Fail2Ban and PKI recovery, stage outcome reporting, VPN removal and
+redeployment, client connectivity, reboot persistence, and CRL rejection by
+the boot guard under systemd. See the [changelog](CHANGELOG.md) for details.
 
 | Area | Current status |
 |---|---|
-| Automated regression tests | Added (`tests/`, Python `unittest`). Privileged operations are mocked; the tests do not replace VPS validation. |
-| v0.2.0-beta fresh-server regression | Pending. The remediation has not yet been validated on a fresh VPS. |
+| Automated regression tests | `tests/`, Python `unittest`. Privileged operations are mocked. The suite also passes on Ubuntu 24.04. |
+| v0.2.0-beta fresh-server regression | Passed (18 of 18 cases) on Ubuntu 24.04. |
 | Independent security review | Pending. |
 | Configuration restore | Staging only. Backups are extracted to a private staging directory and live configuration is not restored. |
-| VPN boot startup | Enabled by deployment with a CRL boot guard. Reboot behaviour of v0.2.0-beta requires fresh-server validation. |
-| IPv6 and DNS leak protection | Verified for v0.1.0-beta with a Windows OpenVPN Connect client. |
+| VPN boot startup | Enabled by deployment with a CRL boot guard. Verified across a reboot; a missing or expired CRL blocks startup. |
+| IPv6 and DNS leak protection | Verified with a Windows OpenVPN Connect client (v0.1.0-beta and v0.2.0-beta). Not tested with other clients. |
 | System update recovery | Update application and failure recovery require further testing. |
 | CRL recovery | An expired or damaged CRL blocks VPN startup (fail closed). Rebuilding a damaged CRL is not automated. Routine CRL renewal is available. |
 | Administrator accounts created by v0.1.0-beta | Not recorded as PerisaiAwan-created, so a partial account from v0.1.0-beta is not eligible for in-app removal. |
